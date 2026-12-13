@@ -2,7 +2,10 @@
 // Exposes the same small database interface the app already uses
 // (collection().onSnapshot, collection().doc().set/delete, doc().set/onSnapshot),
 // so the rest of the app doesn't care where the data lives.
-const SDK = "https://www.gstatic.com/firebasejs/10.12.2/";
+// The Firebase SDK is loaded from gstatic.com on the website. The Android app bundles the same
+// version from npm instead (scripts/build-native.mjs), so keep these as full literal URLs, and when
+// changing the version here, change "firebase" in package.json to match: the build checks they agree.
+const NATIVE = !!globalThis.Capacitor?.isNativePlatform?.();
 
 // Firestore error codes mapped onto the codes the app already handles.
 const toAppError = (e) => ({
@@ -15,13 +18,16 @@ const toAppError = (e) => ({
 
 export async function connect(config) {
   const [{ initializeApp }, auth, fs] = await Promise.all([
-    import(SDK + "firebase-app.js"),
-    import(SDK + "firebase-auth.js"),
-    import(SDK + "firebase-firestore.js"),
+    import("https://www.gstatic.com/firebasejs/12.19.0/firebase-app.js"),
+    import("https://www.gstatic.com/firebasejs/12.19.0/firebase-auth.js"),
+    import("https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js"),
   ]);
 
   const app = initializeApp(config);
-  const authApi = auth.getAuth(app);
+  // Inside the app there are no pop-ups or redirects; sign-in goes through Android's own Google account picker.
+  const authApi = NATIVE
+    ? auth.initializeAuth(app, { persistence: auth.indexedDBLocalPersistence })
+    : auth.getAuth(app);
 
   // Keep a copy of the data on the phone so the app opens and works offline.
   let store;
@@ -70,12 +76,29 @@ export async function connect(config) {
   provider.setCustomParameters({ prompt: "select_account" });
 
   // Finish a redirect sign-in if one was started on a previous load.
-  auth.getRedirectResult(authApi).catch(() => {});
+  if (!NATIVE) auth.getRedirectResult(authApi).catch(() => {});
+
+  // Android: the native plugin shows the account picker and hands back a Google ID token,
+  // which signs in to the same Firebase project the website uses.
+  const nativeAuth = NATIVE ? globalThis.Capacitor.Plugins.FirebaseAuthentication : null;
 
   return {
     db,
     onUser: (fn) => auth.onAuthStateChanged(authApi, fn),
     async signIn() {
+      if (nativeAuth) {
+        let res;
+        try {
+          res = await nativeAuth.signInWithGoogle({ skipNativeAuth: true });
+        } catch (e) {
+          if (/cancel/i.test(e?.message || e?.code || "")) return;   // closed the account picker
+          throw e;
+        }
+        const idToken = res?.credential?.idToken;
+        if (!idToken) throw new Error("Google sign-in returned no ID token");
+        await auth.signInWithCredential(authApi, auth.GoogleAuthProvider.credential(idToken));
+        return;
+      }
       try {
         await auth.signInWithPopup(authApi, provider);
       } catch (e) {
@@ -86,6 +109,10 @@ export async function connect(config) {
         throw e;
       }
     },
-    signOut: () => auth.signOut(authApi),
+    async signOut() {
+      // Also forget the Google account on the phone, so "Use a different account" shows the picker again.
+      if (nativeAuth) await nativeAuth.signOut().catch(() => {});
+      return auth.signOut(authApi);
+    },
   };
 }

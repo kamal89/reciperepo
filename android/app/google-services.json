@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "476674450541",
+    "project_id": "recipe-repo-fdbf0",
+    "storage_bucket": "recipe-repo-fdbf0.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:476674450541:android:5bd196de3bd2f77e208b64",
+        "android_client_info": {
+          "package_name": "com.reciperepo.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "476674450541-oqhius61olnqc45fkvnu10rvhkc5f9lh.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.reciperepo.app",
+            "certificate_hash": "e6d9fc3ac73703f353589c211337efdef25d430d"
+          }
+        },
+        {
+          "client_id": "476674450541-4eu9iim4b0ah40ftu9k8lppvh90gjc6r.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyD75ocVK7XITZ8I0DR9fcI9bFXACR38Kcw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "476674450541-4eu9iim4b0ah40ftu9k8lppvh90gjc6r.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

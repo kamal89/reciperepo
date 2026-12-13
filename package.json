@@ -1,0 +1,33 @@
+{
+  "name": "recipe-repo",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Recipe Repo: the web app plus its Android build (Capacitor).",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build-native.mjs",
+    "android": "npm run build && cap sync android",
+    "android:open": "cap open android",
+    "android:apk": "npm run android && cd android && ./gradlew assembleDebug",
+    "cap": "cap",
+    "android:release": "npm run android && cd android && ./gradlew assembleRelease"
+  },
+  "dependencies": {
+    "@capacitor-community/keep-awake": "^8.0.1",
+    "@capacitor-firebase/authentication": "^8.7.0",
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/app": "^9.0.2",
+    "@capacitor/core": "^9.2.0",
+    "@capacitor/filesystem": "^9.0.0",
+    "@capacitor/share": "^9.0.2",
+    "firebase": "12.19.0"
+  },
+  "devDependencies": {
+    "@capacitor/assets": "^4.0.0",
+    "@capacitor/cli": "^9.2.0",
+    "esbuild": "^0.28.2"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

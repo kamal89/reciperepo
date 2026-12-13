@@ -3,3 +3,5 @@
 .idea/modules.xml
 .idea/reciperepo.iml
 .idea/vcs.xml
+node_modules/
+www/
