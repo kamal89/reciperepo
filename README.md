@@ -1,6 +1,6 @@
 # Recipe Repo
 
-A small recipe library for the household. Add recipes, sort them by meal, cuisine and tags, pick what you want to cook, and get one combined grocery list grouped by store section.
+A shared grocery list and recipe library for the household. The app opens on the grocery list: add items by typing (several at once, separated by commas) or by tapping common items, and check them off in the store. In Recipes, sort and filter your recipes, pick what you want to cook, and their ingredients join the same list, grouped by store section.
 
 The app is a single page, `index.html`, with no build step. Recipes and the grocery list are stored in Cloud Firestore behind Google sign-in, so everyone with access sees the same data. It can be installed from the browser on Android and iPhone (a Progressive Web App), and it is also built as a native Android app with Capacitor (see [Android app](#android-app-capacitor)).
 
@@ -14,7 +14,11 @@ The app is a single page, `index.html`, with no build step. Recipes and the groc
 - **Combined grocery list.** Matching ingredients across meals are added together and grouped by aisle (Produce, Meat & Fish, Dairy & Eggs, Bakery, Pantry, Spices, Frozen, Other). Check items off while shopping and add extras.
 - **Sharing.** Copy the list, open it in your email or Messages app, or save it as a `.txt` file.
 - **Unit combining.** Teaspoons, tablespoons and cups of the same ingredient are added together (2 tbsp + ½ cup olive oil → ½ cup + 2 tbsp), as are ounces and pounds, grams and kilograms, and milliliters and liters.
-- **Pantry staples.** Items you always have (salt, black pepper, olive oil by default) move to a "Probably have already" section and stay off the copied list, which ends with a reminder to check them. Edit the staples at the bottom of the list.
+- **Checked section.** Checking an item moves it to a **Checked** section at the bottom of the list (uncheck to move it back). **Clear checked** takes everything you've bought off the list, with Undo.
+- **Clear list.** After a trip, **Clear list** (tap twice) empties the whole list: added items, recipe ingredients and picked meals, with Undo. When everything is checked off, a **Done shopping** button does the same. Common items, regulars and staples stay.
+- **Edit the list.** Every item has ✎ (edit) and ✕ (remove, with Undo). Edit an item's name or amount ("2 lb bananas"); editing a recipe ingredient turns it into your own item. Removed recipe items can be put back.
+- **Ranges and optional items.** Amounts like "1 ½–2 ½ cups" or "2 to 3" show as ranges in the recipe, and the grocery list uses the larger amount. Ingredients under a heading containing "Optional" (or marked optional) are labeled optional on the list.
+- **Pantry staples.** Items you always have (salt, black pepper, olive oil and peanut butter by default) move to a "Probably have already" section and stay off the copied list, which ends with a reminder to check them. Edit the staples at the bottom of the list.
 - **Backup and restore.** **Back up recipes** saves every recipe to a `.json` file. **Restore from backup** loads one back, adding new recipes and replacing ones with the same id. Recipes not in the file are kept.
 - **Share recipes into the app.** On Android, tap **Share** on a recipe page in Chrome (or any app) and pick **Recipe Repo**. In the Android app, it reads the page and opens a new recipe with the name, ingredients, steps, servings, time, cuisine, meal type, diet tags (Vegan, Vegetarian, Gluten-free) and photo filled in, for you to check and save. The cuisine is matched to one you already use ("asian-inspired" becomes your "Asian"). This works on sites that describe their recipe for search engines (schema.org Recipe data, in JSON-LD or the older microdata form), which is most of them; some sites refuse apps (Allrecipes, Serious Eats, Simply Recipes, Budget Bytes and Food Network did in testing), and then you get the name and link as before. For a recipe already saved with just a link, **Edit → Fill in from the link** does the same (meal type only for a new recipe; it asks before replacing ingredients or steps you've entered). On the website and iPhone, sharing fills in only the name and link. Sharing a link you already saved opens that recipe instead. Pasted ingredient lists from recipe sites (checkbox glyphs, bullets, numbering) are cleaned up automatically.
 - **Formatted ingredients and steps.** Bulleted, numbered or checkbox lists paste in cleanly. In either field, a line ending in a colon ("For the sauce:") becomes a section heading; headings never reach the grocery list. Each step line becomes a numbered step you can tap to mark done. Lines starting with "Tip:", "Note:", "To store:" and similar are highlighted, `**bold**` and `*italic*` work, and cooking times and oven temperatures stand out. The recipe form has buttons for each.
@@ -23,6 +27,7 @@ The app is a single page, `index.html`, with no build step. Recipes and the groc
 - **Ratings and notes.** Give each recipe 1–5 stars and a "next time" note from the recipe view. Both show on the recipe cards and are kept through edits and backups.
 - **Favorites and "last made".** Heart a recipe from its card or recipe view. **✓ We made this today** records when you cooked it (with Undo), and cards show "Made 2 weeks ago" or "Not made yet". Filter to favorites or never-made recipes, and sort by A–Z, favorites, not made in a while, recently made, top rated or newest.
 - **What's for dinner?** Picks a recipe from whatever is currently showing, leaning toward favorites, higher ratings and things you haven't made lately. **Pick another** rolls again without repeats.
+- **Common items.** A panel of everyday groceries (bananas, milk, coffee, greens, tomatoes, cucumbers, household basics and more), grouped by store section. Tap to add to the list, tap again to take it off. **Edit common items** adds your own, removes ones you don't buy, or resets to the defaults. Extras you add are sorted into their store section too.
 - **Regulars.** Extras you add to the grocery list are remembered; the most frequent show as one-tap chips. **Edit** lets you forget ones you no longer buy.
 - **Undo and Recently deleted.** Deleting a recipe moves it to **Recently deleted** at the bottom of the Recipes screen, with an Undo right after. Restore it any time within 30 days, or delete it forever. **Clear all meals** can be undone too.
 - **Keep screen on.** A toggle on each recipe stops the phone from going dark while you cook (Android Chrome and most desktop browsers).
@@ -37,7 +42,7 @@ You can also open `index.html` directly from disk, but installing and offline us
 
 1. Open the site in **Chrome** on the phone.
 2. Tap **Install app** in the app's header. If the button doesn't appear, use Chrome's menu (⋮) → **Add to Home screen** → **Install**.
-3. Open **Recipe Repo** from the home screen. It runs full-screen, works offline, and long-pressing the icon offers a shortcut straight to the grocery list.
+3. Open **Recipe Repo** from the home screen. It runs full-screen, works offline, and long-pressing the icon offers a shortcut straight to Recipes.
 
 App files:
 
@@ -59,7 +64,7 @@ The same `index.html` also ships as a real Android app, built with [Capacitor](h
   - The first timer asks for notification permission.
   - **Allow "Alarms & reminders"** (the timer panel shows an **Allow alarms** button until you do). Android 14+ has it off by default, and without it Android won't let a closed app start the loud ring: timers then ring up to a minute late, as a repeating notification at your current alarm volume.
   - While a timer runs, Android shows the alarm-clock icon in the status bar.
-- **Back** closes an open recipe or form, then returns to Recipes, then leaves the app.
+- **Back** closes an open recipe or form, then returns to the grocery list, then leaves the app.
 - **Share** a recipe page from Chrome or any app into Recipe Repo.
 - **Share…** on the grocery list, and **Back up recipes**, open Android's share sheet (Messages, Gmail, Drive, Files…).
 - **Keep screen on** works through a native plugin.
