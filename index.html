@@ -24,7 +24,8 @@ window.FIREBASE_CONFIG={
 };
 </script>
 <script>
-if("serviceWorker" in navigator&&location.protocol!=="file:"){
+// (Inside the Android app the files are already on the phone, so there is no service worker.)
+if("serviceWorker" in navigator&&location.protocol!=="file:"&&!window.Capacitor?.isNativePlatform?.()){
   addEventListener("load",()=>navigator.serviceWorker.register("sw.js",{updateViaCache:"none"}).then(reg=>reg.update()).catch(()=>{}));
   // When a new version of the app takes over, reload once so the new code runs right away.
   const hadController=!!navigator.serviceWorker.controller; let reloaded=false;
@@ -125,6 +126,12 @@ main{padding-block:20px 60px}
 .card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);display:flex;flex-direction:column;min-width:0;overflow:hidden;position:relative}
 .card .band{background:var(--mc-bg);color:var(--mc);display:flex;justify-content:space-between;align-items:center;gap:8px;padding:7px 16px;font-size:.72rem;font-weight:700;letter-spacing:.09em;text-transform:uppercase;border-bottom:1px dashed color-mix(in srgb,var(--mc) 35%,transparent)}
 .card .band>span:first-child{flex:none}
+.cphoto{aspect-ratio:16/9;background:var(--line);overflow:hidden}
+.cphoto img,.hero img{width:100%;height:100%;object-fit:cover;display:block}
+.hero{aspect-ratio:16/9;max-height:300px;width:100%;margin:0 0 12px;border-radius:12px;overflow:hidden;background:var(--line)}
+.imgrow{display:flex;gap:10px;align-items:center}
+.imgrow input{flex:1;min-width:0}
+#f-imgprev{width:64px;height:48px;object-fit:cover;border-radius:8px;flex:none;background:var(--line)}
 .card .band .time{font-family:var(--f-mono);letter-spacing:0;text-transform:none;font-weight:500;font-size:.78rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .card{cursor:pointer}
 .card .body{padding:12px 16px 14px;display:flex;flex-direction:column;gap:8px;flex:1}
@@ -247,6 +254,8 @@ main{padding-bottom:calc(60px + var(--tray-h,0px))}
 .timer .tb{display:flex;gap:4px;flex:none}
 .timer .tb button{border:1px solid color-mix(in srgb,var(--bg) 30%,transparent);background:none;color:inherit;border-radius:8px;padding:6px 9px;font-size:.82rem;font-weight:700}
 .timer.done{background:var(--mustard);color:#1d1a10}
+.timer.tnote{background:var(--mustard-soft);color:var(--ink);font-size:.85rem;box-shadow:none}
+.timer.tnote .tb button{border-color:var(--line)}
 .timer.done .tb button{border-color:rgb(0 0 0 / .25)}
 @media (prefers-reduced-motion:no-preference){.timer.done{animation:pulse 1s ease-in-out infinite alternate}@keyframes pulse{to{transform:scale(1.03)}}}
 .toast{display:flex;align-items:center;gap:12px}
@@ -364,6 +373,7 @@ main{padding-bottom:calc(60px + var(--tray-h,0px))}
       <span class="hint">Keep a copy of every recipe in a file you can restore later.</span>
       <button class="btn small" id="exportBtn">Back up recipes</button>
       <button class="btn small" id="importBtn">Restore from backup</button>
+      <button class="btn small" id="photosBtn" hidden>Get photos</button>
       <input type="file" id="importFile" accept=".json,application/json" hidden>
       <button class="btn small ghost" id="signOutBtn" hidden>Sign out</button>
     </div>
@@ -391,6 +401,7 @@ main{padding-bottom:calc(60px + var(--tray-h,0px))}
         </div>
         <div class="share">
           <button class="btn small primary" id="copyList">Copy list</button>
+          <button class="btn small" id="shareList" hidden>Share…</button>
           <button class="btn small" id="emailList">Email</button>
           <button class="btn small" id="textList">Text</button>
           <button class="btn small" id="saveList">Save as file</button>
@@ -442,6 +453,14 @@ const tagHtml=t=>`<span class="tag${t==="Example"?" ex":""}" data-k="${TAG_KIND[
 const FRAC={"½":.5,"¼":.25,"¾":.75,"⅓":1/3,"⅔":2/3,"⅛":.125};
 
 let db=null, user=null, canWrite=true, live=false;
+// Pages already tried without finding a photo, so the button doesn't keep offering them.
+const photoTried=new Set((()=>{try{return JSON.parse(localStorage.getItem("rb-photo-tried")||"[]");}catch{return [];}})());
+const needsPhoto=()=>recipes.filter(r=>!r.image&&/^https?:\/\//i.test(r.source||"")&&!photoTried.has(r.id));
+let photosRunning=false;
+// Running as the Android app (Capacitor)? Then native plugins replace some browser features.
+const NATIVE=!!window.Capacitor?.isNativePlatform?.(), CAP=NATIVE?window.Capacitor.Plugins:{};
+// Reading recipe pages from other sites (the Android app only; browsers block it).
+const CAN_IMPORT=!!CAP.CapacitorHttp;
 let recipes=[];            // recipes in use: [{id,...}]
 let allRecipes=[];         // including ones in Recently deleted (deletedAt set)
 const DAY=864e5, TRASH_DAYS=30; let purged=false;
@@ -503,13 +522,24 @@ function parseLine(raw){
   if(/^(ingredients?|instructions|directions|method|steps)$/i.test(line)) return null;   // pasted page labels
   const [qty,used,qtyMax]=parseQty(line);
   let rest=line.slice(used.length).trim();
+  const pres=[];
+  const rng=qty!==null&&rest.match(/^(?:to|-|–|or)\s*(\d+\s+\d+\/\d+|\d+\/\d+|\d+(?:\.\d+)?|[½¼¾⅓⅔⅛]|\d+\s*[½¼¾⅓⅔⅛])\s+/i);
+  if(rng){pres.push("up to "+rng[1]);rest=rest.slice(rng[0].length);}
   let unit="";
-  const um=rest.match(/^([A-Za-z]+)\.?\b\s*/);
+  const um=rest.match(/^([A-Za-z]+)(?:\.|\b)\s*/);
   const uk=um&&(UNITS[um[1]]!==undefined?um[1]:um[1].toLowerCase());   // "Tbsp", "Cups" etc.
   if(um && UNITS[uk]!==undefined && (qty!==null || ["pinch","bunch","handful"].includes(UNITS[uk]))){unit=UNITS[uk];rest=rest.slice(um[0].length);}
   rest=rest.replace(/^of\s+/i,"");
+  for(let k=0;qty!==null&&k<3;k++){   // extra measurements before the name go in the note
+    const alt=rest.match(unit?/^((?:plus|\+)\s+[\d\s./½¼¾⅓⅔⅛]+\s*[A-Za-z]+\.?|\/\s*[\d.½¼¾⅓⅔⅛]+\s*[A-Za-z]+\.?|\([^()]*\))\s*(?=\S)/i:/^(\([^()]*\))\s*(?=\S)/);
+    if(!alt) break;
+    pres.push(alt[1].replace(/^\/\s*/,"").replace(/^\(|\)$/g,"")); rest=rest.slice(alt[0].length);
+  }
+  const pre=pres.join("; ");   // e.g. "up to 2/3; 200 g"
+  rest=rest.replace(/\b(boneless|skinless),\s*(boneless|skinless)\b/i,"$1 $2");   // not a "name, note" comma
   let name=rest, note="";
   const ci=rest.search(/[,(]/); if(ci>0){name=rest.slice(0,ci).trim();note=rest.slice(ci).replace(/^[,\s]+/,"").trim();}
+  if(pre) note=note?pre+"; "+note.replace(/^\((.*)\)$/,"$1"):pre;
   return {qty,...(qtyMax!=null?{qtyMax}:{}),unit,name:name||rest,note,raw:line};
 }
 function fmtQty(q){
@@ -678,7 +708,11 @@ function sorter(){
   if(sortBy==="new") return (a,b)=>String(b.createdAt||"").localeCompare(String(a.createdAt||""))||az(a,b);
   return az;
 }
+// A recipe's photo. Shown straight from the recipe site (nothing is uploaded); if the site
+// removes it, the picture is simply left out.
+const photoHtml=(r,cls)=>{const u=cleanImage(r.image);return u?`<div class="${cls}"><img src="${esc(u)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.parentNode.remove()"></div>`:"";};
 function renderGrid(){
+  updatePhotosBtn();
   const g=$("#grid");
   if(!recipes.length){g.innerHTML=`<div class="empty" style="grid-column:1/-1"><h2>No recipes yet</h2><p>Add your first recipe with <b>+ Add recipe</b>, or bring in recipes you backed up with <b>Restore from backup</b> below.</p></div>`;return;}
   const list=filtered();
@@ -687,6 +721,7 @@ function renderGrid(){
     const picked=!!plan.meals[r.id];
         return `<article class="card${picked?" picked":""}" data-meal="${esc(r.mealType||"")}" data-card="${r.id}">
       <div class="band"><span>${esc(r.mealType||"Recipe")}</span>${r.time?`<span class="time" title="${esc(r.time)}">${esc(r.time)}</span>`:""}</div>
+      ${photoHtml(r,"cphoto")}
       <div class="body">
         ${r.cuisine?`<div class="cuisine">${esc(r.cuisine)}</div>`:""}
         <h3><button data-open="${r.id}">${esc(r.title)}</button></h3>
@@ -804,28 +839,59 @@ const left=t=>t.paused!=null?t.paused:Math.max(0,Math.round((t.endAt-Date.now())
 const clock=sec=>{const h=Math.floor(sec/3600),m=Math.floor(sec%3600/60),s=sec%60;return (h?h+":"+String(m).padStart(2,"0"):m)+":"+String(s).padStart(2,"0");};
 function startTimer(sec,label,recipe){
   try{audio=audio||new (window.AudioContext||window.webkitAudioContext)();audio.resume?.();}catch{}
-  try{if("Notification" in window&&Notification.permission==="default"&&!window.claude)Notification.requestPermission().catch(()=>{});}catch{}
-  timers.push({id:Date.now().toString(36)+Math.random().toString(36).slice(2,5),label,recipe,total:sec,endAt:Date.now()+sec*1000,paused:null,done:false});
-  saveTimers(); renderTimers(); toast(`Timer started: ${label}`);
+  try{if(!NATIVE&&"Notification" in window&&Notification.permission==="default"&&!window.claude)Notification.requestPermission().catch(()=>{});}catch{}
+  const t={id:Date.now().toString(36)+Math.random().toString(36).slice(2,5),label,recipe,total:sec,endAt:Date.now()+sec*1000,paused:null,done:false};
+  timers.push(t); saveTimers(); renderTimers(); taSchedule(t); toast(`Timer started: ${label}`);
 }
+// Android app: each running timer is also a system alarm (TimerAlarms.java). When it ends, the app
+// rings it natively (TimerRingService.java): loud beeping at full alarm volume, until stopped, even
+// when the app is closed or the phone is locked.
+const TA=CAP.TimerAlarm;
+const nid=t=>{let h=7;for(const c of t.id)h=(h*31+c.charCodeAt(0))|0;return Math.abs(h)%2e9+1;};
+const tBody=t=>[t.label,t.recipe].filter(Boolean).join(" · ");
+let taStatus=null, taAsked=false;   // {notifications, exact}; shown in the timer tray while something is missing
+async function taRefresh(){
+  if(!TA) return; const was=taStatus;
+  try{ taStatus=await TA.status(); }catch{ return; }
+  // Came back from Settings with "Alarms & reminders" allowed: move running timers onto exact alarms.
+  if(was&&!was.exact&&taStatus.exact) timers.forEach(t=>taSchedule(t));
+  if(timers.length) renderTimers();
+}
+// Called whenever a timer starts or changes: (re)schedules its alarm, or removes it when paused or done.
+async function taSchedule(t){
+  if(!TA) return;
+  if(!taAsked){ taAsked=true; try{ const s=await TA.status(); taStatus=s.notifications?s:await TA.requestNotifications(); }catch{} renderTimers(); }
+  if(t.done||t.paused!=null||!timers.includes(t)){TA.cancel({id:nid(t)}).catch(()=>{});return;}
+  TA.schedule({id:nid(t),at:t.endAt,title:"Timer done",body:tBody(t)}).catch(()=>{});
+}
+function taRing(t){ t.ringOnShow=false; TA.ring({id:nid(t),title:"Timer done",body:tBody(t)}).catch(()=>{}); }
+function taCancel(t){ TA?.cancel({id:nid(t)}).catch(()=>{}); }
 function beep(){
   if(!audio) return;
   try{const t0=audio.currentTime;[0,.35,.7].forEach(o=>{const g=audio.createGain(),osc=audio.createOscillator();osc.frequency.value=880;osc.connect(g);g.connect(audio.destination);
     g.gain.setValueAtTime(.0001,t0+o);g.gain.exponentialRampToValueAtTime(.4,t0+o+.02);g.gain.exponentialRampToValueAtTime(.0001,t0+o+.28);osc.start(t0+o);osc.stop(t0+o+.3);});}catch{}
 }
 function timerDone(t){
-  t.done=true; saveTimers(); beep(); try{navigator.vibrate?.([300,150,300,150,600]);}catch{}
-  try{if("Notification" in window&&Notification.permission==="granted"&&document.visibilityState!=="visible")
+  t.done=true; saveTimers();
+  // The app rings natively, loudly. Only while it's on screen: in the background Android won't let the
+  // page start the ring, so the scheduled alarm does it (asking anyway would cancel that alarm).
+  if(TA){ if(document.visibilityState==="visible") taRing(t); else t.ringOnShow=true; return; }
+  beep(); try{navigator.vibrate?.([300,150,300,150,600]);}catch{}
+  try{if(!NATIVE&&"Notification" in window&&Notification.permission==="granted"&&document.visibilityState!=="visible")
     navigator.serviceWorker?.ready.then(reg=>reg.showNotification("Timer done",{body:[t.label,t.recipe].filter(Boolean).join(" · "),tag:"timer-"+t.id,icon:"icons/icon-192.png",vibrate:[300,150,300]}));}catch{}
 }
 function renderTimers(){
   let box=$("#timers");
   if(!box){box=document.createElement("div");box.id="timers";box.className="timers";box.setAttribute("aria-live","polite");document.body.appendChild(box);
-    box.addEventListener("click",e=>{const b=e.target.closest("[data-t]");if(!b)return;const t=timers.find(x=>x.id===b.dataset.t);if(!t)return;
+    box.addEventListener("click",e=>{
+      const fix=e.target.closest("[data-fix]");
+      if(fix){ fix.dataset.fix==="notif"?TA.openNotificationSettings():TA.openExactAlarmSettings(); return; }
+      const b=e.target.closest("[data-t]");if(!b)return;const t=timers.find(x=>x.id===b.dataset.t);if(!t)return;
       const a=b.dataset.a;
-      if(a==="x"){timers=timers.filter(x=>x!==t);}
+      if(a==="x"){timers=timers.filter(x=>x!==t);taCancel(t);}
       else if(a==="add"){if(t.done){t.done=false;t.endAt=Date.now()+60000;}else if(t.paused!=null)t.paused+=60;else t.endAt+=60000;}
       else if(a==="pause"){if(t.paused!=null){t.endAt=Date.now()+t.paused*1000;t.paused=null;}else t.paused=left(t);}
+      if(a!=="x") taSchedule(t);
       saveTimers();renderTimers();});}
   for(const t of timers) if(!t.done&&t.paused==null&&left(t)<=0) timerDone(t);
   box.hidden=!timers.length;
@@ -834,19 +900,27 @@ function renderTimers(){
   box.innerHTML=timers.map(t=>{const sec=left(t);return `<div class="timer${t.done?" done":""}">
     <div class="tl"><span class="tclock">${t.done?"Done!":clock(sec)}</span><span class="tlabel">${esc(t.label)}${t.recipe?` · ${esc(t.recipe)}`:""}</span></div>
     <div class="tb">${t.done?"":`<button type="button" data-t="${t.id}" data-a="pause" aria-label="${t.paused!=null?"Resume":"Pause"}">${t.paused!=null?"▶":"❚❚"}</button>`}
-    <button type="button" data-t="${t.id}" data-a="add">+1 min</button><button type="button" data-t="${t.id}" data-a="x" aria-label="${t.done?"Dismiss":"Cancel timer"}">✕</button></div></div>`;}).join("");
+    <button type="button" data-t="${t.id}" data-a="add">+1 min</button><button type="button" data-t="${t.id}" data-a="x" aria-label="${t.done?"Dismiss":"Cancel timer"}">✕</button></div></div>`;}).join("")
+    // Android app: say plainly, while a timer runs, if it can't ring on time with the app closed
+    +(TA&&taStatus&&timers.some(t=>!t.done)&&(!taStatus.notifications||!taStatus.exact)
+      ?`<div class="timer tnote"><span>${!taStatus.notifications?"Notifications are off, so timers can't ring while the app is closed.":"Until you allow alarms, timers ring late and quietly when the app is closed."}</span>
+        <div class="tb"><button type="button" data-fix="${!taStatus.notifications?"notif":"exact"}">${!taStatus.notifications?"Turn on":"Allow alarms"}</button></div></div>`:"");
   const running=timers.some(t=>!t.done);
   if(running&&!tick) tick=setInterval(renderTimers,1000);
   if(!running&&tick){clearInterval(tick);tick=null;}
-  if(timers.some(t=>t.done)&&!renderTimers.alarm){renderTimers.alarm=setInterval(()=>{if(timers.some(t=>t.done))beep();else{clearInterval(renderTimers.alarm);renderTimers.alarm=null;}},4000);}
+  if(!TA&&timers.some(t=>t.done)&&!renderTimers.alarm){renderTimers.alarm=setInterval(()=>{if(timers.some(t=>t.done))beep();else{clearInterval(renderTimers.alarm);renderTimers.alarm=null;}},4000);}
 }
-document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&timers.length)renderTimers();});
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"){
+  if(TA) timers.filter(t=>t.ringOnShow).forEach(taRing);
+  if(TA&&taAsked)taRefresh();else if(timers.length)renderTimers();}});
 if(timers.length) renderTimers();
+if(TA&&timers.length){ taAsked=true; taRefresh(); }   // reopened with timers still running
 
 /* ---------- dialogs ---------- */
 let sheetDepth=0, restoring=false; const sheetReopen=[];
 // reopen: how to draw this sheet again when Back returns to it. replace: swap the top sheet instead of stacking.
 function openSheet(html,meal,{reopen=null,replace=false}={}){
+  if(sheetDepth&&$("#importing")) replace=true;   // the form takes the place of "Reading the recipe…"
   const o=$("#overlay"); o.innerHTML=`<div class="sheet" role="dialog" aria-modal="true"${meal!=null?` data-meal="${esc(meal)}"`:""}>${html}</div>`; o.hidden=false;
   o.querySelector("input,button")?.focus({preventScroll:true});
   if(restoring){restoring=false;return;}
@@ -864,12 +938,23 @@ window.addEventListener("popstate",()=>{
 });
 // Keep the screen awake while a recipe is open (cooking mode)
 let wake=null, wantWake=false;
-async function requestWake(){try{wake=await navigator.wakeLock.request("screen");wake.addEventListener("release",()=>{wake=null;syncWakeBtn();});}catch{wake=null;toast("This device won't keep the screen on from here.");wantWake=false;}syncWakeBtn();}
+const KA=CAP.KeepAwake;   // Android app: the WebView has no Wake Lock API, so use the native plugin
+async function requestWake(){
+  if(KA){try{await KA.keepAwake();wake={release:()=>KA.allowSleep().catch(()=>{})};}catch{wake=null;wantWake=false;toast("This device won't keep the screen on from here.");}syncWakeBtn();return;}
+  try{wake=await navigator.wakeLock.request("screen");wake.addEventListener("release",()=>{wake=null;syncWakeBtn();});}catch{wake=null;toast("This device won't keep the screen on from here.");wantWake=false;}syncWakeBtn();}
 function releaseWake(){wantWake=false;try{wake?.release();}catch{}wake=null;}
 function syncWakeBtn(){const b=$("#wakeBtn");if(b)b.setAttribute("aria-pressed",!!wake);}
 document.addEventListener("visibilitychange",()=>{if(wantWake&&!wake&&document.visibilityState==="visible")requestWake();});
-$("#overlay").addEventListener("click",e=>{if(e.target.id==="overlay")closeSheet();});
-document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!$("#overlay").hidden)closeSheet();});
+// Closing a recipe form with unsaved changes (✕, Cancel, tapping outside, Escape, the phone's Back button) asks first.
+function softClose(){const f=$("#rform");if(f&&f.dataset.dirty&&!confirm("Discard your changes to this recipe?"))return;closeSheet();}
+$("#overlay").addEventListener("click",e=>{if(e.target.id==="overlay")softClose();});
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!$("#overlay").hidden)softClose();});
+// Android app: Back closes an open recipe or form, then returns to the grocery list (home), then leaves the app.
+CAP.App?.addListener("backButton",()=>{
+  if(!$("#overlay").hidden) return softClose();
+  if(view!==HOME) return setView(HOME);
+  CAP.App.minimizeApp();
+});
 
 /* ---------- recipe view: scaling, rating, notes ---------- */
 let openRecipeId=null;
@@ -903,6 +988,7 @@ function showRecipe(id,opts={}){
   const picked=!!plan.meals[id], base=r.servings||1;
   let n=(picked&&plan.meals[id].servings)||base;
   openSheet(`<div class="sheetband"><span>${esc(r.mealType||"Recipe")}${r.cuisine?" · "+esc(r.cuisine):""}</span>${r.time?`<span class="time">${esc(r.time)}</span>`:""}</div>
+    ${photoHtml(r,"hero")}
     ${opts.suggest?`<div class="suggest"><span>🎲 How about this?</span><button type="button" class="btn small" id="pickAgain">Pick another</button></div>`:""}
     <div class="top"><h2>${esc(r.title)}</h2><button class="btn ghost" data-close aria-label="Close">✕</button></div>
     ${starsHtml(r)}
@@ -916,7 +1002,7 @@ function showRecipe(id,opts={}){
     <h3>Our notes</h3>${notesHtml(r)}
     ${r.source?`<p class="hint">Source: ${/^https?:\/\//.test(r.source)?`<a href="${esc(r.source)}" target="_blank" rel="noopener">${esc(r.source)}</a>`:esc(r.source)}</p>`:""}
     <div class="actions">
-      ${"wakeLock" in navigator?`<button class="btn wake" id="wakeBtn" aria-pressed="${!!wake}" style="margin-right:auto">☀ Keep screen on</button>`:""}
+      ${KA||"wakeLock" in navigator?`<button class="btn wake" id="wakeBtn" aria-pressed="${!!wake}" style="margin-right:auto">☀ Keep screen on</button>`:""}
       ${canWrite?`<button class="btn danger ghost" data-del="${id}">Delete</button><button class="btn" data-edit="${id}">Edit</button>`:""}
       <button class="btn primary" data-pick="${id}" data-close>${picked?"Remove from meals":"+ Add to meals"}</button>
     </div>`, r.mealType||"", {reopen:()=>showRecipe(id,{suggest:opts.suggest}), replace:!!opts.again});
@@ -983,10 +1069,18 @@ function editRecipe(id,preset){
       <div class="fmtbar" data-for="f-steps"><button type="button" data-fmt="section">+ Section heading</button><button type="button" data-fmt="tip">+ Tip</button><button type="button" data-fmt="bold"><b>B</b> Bold</button><button type="button" data-fmt="italic"><i>I</i> Italic</button></div>
       <textarea id="f-steps" rows="8" placeholder="Heat oven to 425°F.&#10;Roast 20 minutes.&#10;Tip: Season at the end.">${esc(r.steps)}</textarea>
       <span class="hint">Each line becomes a numbered step. Lines starting with "Tip:" or "Note:" are highlighted, and cooking times and temperatures stand out.</span></div>
-    <div class="field full"><label for="f-src">Source or link</label><input id="f-src" value="${esc(r.source)}">${/^https?:\/\//.test(r.source||"")?`<a class="hint" href="${esc(r.source)}" target="_blank" rel="noopener">Open the recipe page to copy ingredients and steps ↗</a>`:""}</div>
+    <div class="field full"><label for="f-img">Photo</label>
+      <div class="imgrow"><img id="f-imgprev" alt="" referrerpolicy="no-referrer" ${cleanImage(r.image)?`src="${esc(cleanImage(r.image))}"`:"hidden"}>
+      <input id="f-img" value="${esc(r.image||"")}" inputmode="url" placeholder="Web address of a picture (optional)"></div>
+      <span class="hint">Filled in from the recipe's page. To change it, paste the address of another picture (long-press a picture in your browser and copy its address).</span></div>
+    <div class="field full"><label for="f-src">Source or link</label><input id="f-src" value="${esc(r.source)}" inputmode="url">${CAN_IMPORT?`<button type="button" class="btn small" id="f-fill" style="align-self:flex-start">⤓ Fill in from the link</button>`:""}${/^https?:\/\//.test(r.source||"")?`<a class="hint" href="${esc(r.source)}" target="_blank" rel="noopener">Open the recipe page to copy ingredients and steps ↗</a>`:""}</div>
     <div class="actions full"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn primary" type="submit">${id?"Save changes":"Add recipe"}</button></div>
   </form>`, undefined, {reopen:()=>editRecipe(id,preset)});
   const form=$("#rform");
+  const dirty=()=>{form.dataset.dirty="1";};
+  if(preset&&(preset.title||preset.source)) dirty();   // opened from a shared link
+  form.addEventListener("input",dirty);
+  form.addEventListener("click",e=>{if(e.target.closest("[data-tg],[data-fmt],#f-addtag"))dirty();});
   form.addEventListener("click",e=>{const b=e.target.closest("[data-fmt]");if(!b)return;e.preventDefault();applyFmt($("#"+b.parentElement.dataset.for),b.dataset.fmt);});
   form.querySelector("#f-tags").addEventListener("click",e=>{const b=e.target.closest("[data-tg]");if(b)b.setAttribute("aria-pressed",b.getAttribute("aria-pressed")!=="true");});
   // New tags: the + Add button, Enter, or a comma. Phone keyboards don't always report Enter, hence the button.
@@ -998,6 +1092,31 @@ function editRecipe(id,preset){
     else box.insertAdjacentHTML("beforeend",`<button type="button" class="chip" data-tg="${esc(v)}" aria-pressed="true">${esc(v)}</button>`);
   };
   form.querySelector("#f-addtag").addEventListener("click",()=>{addTag();tagIn.focus();});
+  const imgIn=form.querySelector("#f-img"), imgPrev=form.querySelector("#f-imgprev");
+  const showPrev=()=>{const u=cleanImage(imgIn.value);imgPrev.hidden=!u;if(u&&imgPrev.getAttribute("src")!==u)imgPrev.src=u;};
+  imgIn.addEventListener("input",showPrev);
+  imgPrev.addEventListener("error",()=>{imgPrev.hidden=true;});
+  imgPrev.addEventListener("load",()=>{imgPrev.hidden=!cleanImage(imgIn.value);});
+  form.querySelector("#f-fill")?.addEventListener("click",async e=>{
+    const b=e.currentTarget, url=$("#f-src").value.trim();
+    if(!/^https?:\/\//.test(url)){toast("Put the recipe's web address in Source or link first.");$("#f-src").focus();return;}
+    const ing=$("#f-ing"), st=$("#f-steps");
+    if((ing.value.trim()||st.value.trim())&&!confirm("Replace the ingredients and steps with the ones from the page?")) return;
+    b.disabled=true; b.textContent="Reading the page…";
+    let rec=null, failed=false; try{rec=await importRecipe(url);}catch{failed=true;}
+    if(!b.isConnected) return;   // form closed meanwhile
+    b.disabled=false; b.textContent="⤓ Fill in from the link";
+    if(!rec){toast(failed?"Couldn't open that page.":"That page doesn't list its recipe in a way the app can read.");return;}
+    ing.value=rec.ingredients.map(i=>i.raw).join("\n"); st.value=rec.steps;   // amounts belong with the page's servings
+    if(rec.servings) $("#f-serv").value=rec.servings;
+    if(!$("#f-title").value.trim()&&rec.title) $("#f-title").value=rec.title;
+    if(!$("#f-time").value.trim()&&rec.time) $("#f-time").value=rec.time;
+    if(!$("#rf-cuisine").value.trim()&&rec.cuisine) $("#rf-cuisine").value=rec.cuisine;
+    if(!id&&rec.mealType) $("#rf-meal").value=rec.mealType;
+    if(!imgIn.value.trim()&&rec.image){imgIn.value=rec.image;showPrev();}
+    rec.tags.forEach(t=>form.querySelector(`#f-tags [data-tg="${CSS.escape(t)}"]`)?.setAttribute("aria-pressed","true"));
+    dirty(); toast("Filled in from the page. Check it, then save.");
+  });
   tagIn.addEventListener("keydown",e=>{if(e.key==="Enter"||e.keyCode===13){e.preventDefault();addTag();}});
   tagIn.addEventListener("input",()=>{if(tagIn.value.includes(","))addTag();});
   form.addEventListener("submit",async e=>{e.preventDefault();
@@ -1009,6 +1128,7 @@ function editRecipe(id,preset){
       servings:Math.max(1,parseInt($("#f-serv").value)||1),time:$("#f-time").value.trim(),tags,
       ingredients:$("#f-ing").value.split("\n").map(parseLine).filter(Boolean),
       steps:$("#f-steps").value.trim(),source:$("#f-src").value.trim(),createdAt:r.createdAt||new Date().toISOString(),
+      ...(cleanImage($("#f-img").value)?{image:cleanImage($("#f-img").value)}:{}),
       ...(r.rating?{rating:r.rating}:{}),...(r.notes?{notes:r.notes}:{}),...(r.favorite?{favorite:true}:{}),...(Array.isArray(r.made)&&r.made.length?{made:r.made}:{})};
     if(!rec.title) return;
     // show the change right away (also on the recipe view Back returns to), then save
@@ -1068,7 +1188,7 @@ document.addEventListener("click",async e=>{
     t.dataset.armed="1"; t.textContent="Tap again to delete"; return; }
   if(t.dataset.rmstaple){ e.preventDefault(); plan.staples=staples().filter(x=>x!==t.dataset.rmstaple); savePlan(); return; }
 
-  if(t.hasAttribute("data-close")) closeSheet();
+  if(t.hasAttribute("data-close")) softClose();
 });
 document.addEventListener("change",e=>{const k=e.target.dataset?.chk; if(k==null) return;
   if(!canWrite){e.target.checked=!e.target.checked;return;}
@@ -1248,12 +1368,25 @@ $("#textList").onclick=()=>{const text=listText();
   try{navigator.clipboard.writeText(text).catch(()=>{});}catch{}
   const a=document.createElement("a");a.href="sms:?&body="+encodeURIComponent(text);a.target="_blank";a.rel="noopener";a.click();
   toast("Opening Messages. The list is also copied in case it doesn't open.");};
+// One Share button: Android's share sheet in the app, or the phone's share sheet in Safari / Chrome.
+if(NATIVE&&CAP.Share){ $("#shareList").hidden=false; ["#emailList","#textList","#saveList"].forEach(s=>$(s).hidden=true); }
+else if(navigator.share) $("#shareList").hidden=false;
+$("#shareList").onclick=async()=>{const text=listText();
+  try{ if(NATIVE&&CAP.Share) await CAP.Share.share({title:"Grocery list",text,dialogTitle:"Share grocery list"}); else await navigator.share({title:"Grocery list",text}); }
+  catch(e){ if(!/cancel|abort/i.test(String(e?.name)+String(e?.message))) copyFallback(text); }};
 let downloads=null;
 $("#saveList").onclick=()=>saveFile("grocery-list.txt",listText(),"text/plain");
 
 /* ---------- backup and restore ---------- */
 async function saveFile(filename,text,type){
   if(downloads){ try{await downloads.save({filename,data:text});return true;}catch{toast("The file wasn't saved.");return false;} }
+  // Android app: the WebView can't download files, so write it to the app's cache and open the share sheet
+  // (Save to Drive, Files, email…).
+  if(NATIVE&&CAP.Filesystem&&CAP.Share){
+    try{const f=await CAP.Filesystem.writeFile({path:filename,data:text,directory:"CACHE",encoding:"utf8"});
+      await CAP.Share.share({title:filename,files:[f.uri],dialogTitle:"Save or send "+filename});return true;}
+    catch(e){ if(!/cancel/i.test(String(e?.message))) toast("The file wasn't saved."); return false; }
+  }
   try{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([text],{type}));a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);return true;}
   catch{copyFallback(text);return false;}
 }
@@ -1261,8 +1394,9 @@ $("#exportBtn").onclick=async()=>{
   if(!recipes.length){toast("There are no recipes to back up yet.");return;}
   const data={app:"recipe-box",format:1,exportedAt:new Date().toISOString(),staples:plan.staples,recipes:recipes.map(({id,...r})=>({id,...r}))};
   const ok=await saveFile(`recipe-box-backup-${new Date().toISOString().slice(0,10)}.json`,JSON.stringify(data,null,2),"application/json");
-  if(ok&&!downloads) toast(`Saved ${recipes.length} recipes to your downloads.`);
+  if(ok&&!downloads&&!NATIVE) toast(`Saved ${recipes.length} recipes to your downloads.`);
 };
+if(NATIVE) $("#importFile").removeAttribute("accept");   // Android's picker often greys out .json backups when filtered; the file is checked after picking
 $("#importBtn").onclick=()=>{ if(!canWrite){toast("You can't change this recipe collection.");return;} $("#importFile").value=""; $("#importFile").click(); };
 const cleanId=id=>typeof id==="string"&&/^[A-Za-z0-9_-]{1,80}$/.test(id)?id:"r"+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
 function cleanRecipe(r){
@@ -1273,7 +1407,8 @@ function cleanRecipe(r){
     servings:Math.max(1,parseInt(r.servings)||1),time:str(r.time),tags:(Array.isArray(r.tags)?r.tags:[]).filter(t=>typeof t==="string").slice(0,20),
     ingredients:ings,steps:str(r.steps),source:str(r.source),createdAt:str(r.createdAt)||new Date().toISOString(),
     ...(Number.isInteger(r.rating)&&r.rating>=1&&r.rating<=5?{rating:r.rating}:{}),...(str(r.notes)?{notes:str(r.notes).slice(0,5000)}:{}),...(r.favorite===true?{favorite:true}:{}),
-    ...(Array.isArray(r.made)&&r.made.length?{made:r.made.filter(d=>typeof d==="string"&&!isNaN(Date.parse(d))).slice(0,30)}:{})};
+    ...(Array.isArray(r.made)&&r.made.length?{made:r.made.filter(d=>typeof d==="string"&&!isNaN(Date.parse(d))).slice(0,30)}:{}),
+    ...(cleanImage(r.image)?{image:cleanImage(r.image)}:{})};
 }
 $("#importFile").addEventListener("change",async e=>{
   const f=e.target.files?.[0]; if(!f) return;
@@ -1337,6 +1472,10 @@ function takeShare(){
   const title=q.get("title")||"", text=q.get("text")||"", url0=q.get("url")||"";
   if(!title&&!text&&!url0) return null;
   try{history.replaceState(null,"",location.pathname+location.hash);}catch{}
+  return parseShare(title,text,url0);
+}
+function parseShare(title,text,url0){
+  if(!title&&!text&&!url0) return null;
   const url=url0||(text.match(/https?:\/\/\S+/)||[""])[0];
   let name=(title||text.replace(url,"")).replace(/\s+/g," ").trim();
   name=name.split(/\s+[|•–—]\s+|\s+-\s+/)[0].replace(/\s*(recipe)$/i,"").trim();   // drop " | Site name" and a trailing "Recipe"
@@ -1344,15 +1483,151 @@ function takeShare(){
   return {title:name.slice(0,140),source:url};
 }
 let pendingShare=takeShare();
+// Android app: shares arrive from the native side (see ShareIntentPlugin.java), at launch or while the app is open.
+if(CAP.ShareIntent){
+  const onShare=d=>{const sh=parseShare(d?.title||"",d?.text||"",""); if(!sh) return; pendingShare=sh; if(live) openShare();};
+  CAP.ShareIntent.getPending().then(r=>r?.share&&onShare(r.share)).catch(()=>{});
+  CAP.ShareIntent.addListener("shared",onShare);
+}
+/* ---------- fill in a recipe from its web page (Android app) ----------
+   Most recipe sites describe the recipe for search engines as schema.org "Recipe" data
+   (JSON-LD). The app downloads the page natively (the website can't: browsers block reading
+   other sites) and turns that data into the recipe form's fields. */
+const ENT={amp:"&",lt:"<",gt:">",quot:'"',apos:"'",nbsp:" ",frac12:"½",frac14:"¼",frac34:"¾",frac13:"⅓",frac23:"⅔",frac18:"⅛",deg:"°",ndash:"–",mdash:"—",
+  rsquo:"’",lsquo:"‘",rdquo:"”",ldquo:"“",hellip:"…",times:"×",eacute:"é",egrave:"è",aacute:"á",iacute:"í",oacute:"ó",uacute:"ú",ntilde:"ñ",uuml:"ü",ouml:"ö",auml:"ä",ccedil:"ç"};
+const decodeEnt=t=>String(t).replace(/&(#x[0-9a-f]+|#\d+|[a-z]+\d*);/gi,(m,e)=>e[0]==="#"?(()=>{try{return String.fromCodePoint(/^#x/i.test(e)?parseInt(e.slice(2),16):+e.slice(1));}catch{return m;}})():ENT[e.toLowerCase()]??m);
+// Text from the page: no HTML tags, entities decoded (some sites encode twice), tidy spaces.
+const pageText=t=>decodeEnt(decodeEnt(String(t??"").replace(/<br\s*\/?>/gi,"\n").replace(/<\/(p|li|div)>/gi,"\n").replace(/<[^>]+>/g,""))).replace(/[ \t ]+/g," ").replace(/ *\n */g,"\n").trim();
+function findRecipeData(html){
+  const isRecipe=o=>o&&typeof o==="object"&&[].concat(o["@type"]||[]).some(t=>String(t).toLowerCase()==="recipe");
+  const walk=(o,depth)=>{
+    if(!o||typeof o!=="object"||depth>8) return null;
+    if(Array.isArray(o)){for(const x of o){const r=walk(x,depth+1);if(r)return r;}return null;}
+    if(isRecipe(o)) return o;
+    for(const k of ["@graph","mainEntity","mainEntityOfPage","itemListElement","item"]){const r=walk(o[k],depth+1);if(r)return r;}
+    return null;
+  };
+  for(const m of String(html).matchAll(/<script[^>]*application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi)){
+    const raw=m[1].trim().replace(/^<!--|-->$/g,"").replace(/^\/\*<!\[CDATA\[\*\/|\/\*\]\]>\*\/$/g,"");
+    let data; try{data=JSON.parse(raw);}catch{try{data=JSON.parse(raw.replace(/[\u0000-\u001f]+/g," "));}catch{continue;}}
+    const r=walk(data,0); if(r) return r;
+  }
+  return microdataRecipe(html);
+}
+// Older pages mark the recipe up in the HTML itself (itemprop="recipeIngredient" …) instead of JSON-LD.
+function microdataRecipe(html){
+  const at=String(html).search(/itemtype=["']https?:\/\/schema\.org\/Recipe["']/i); if(at<0) return null;
+  const h=String(html).slice(at);
+  const vals=props=>[...h.matchAll(new RegExp(`<(\\w+)[^>]*itemprop=["'](?:${props})["'][^>]*>`,"gi"))].map(m=>{
+    const tag=m[0], cont=tag.match(/\bcontent=["']([^"']*)["']/i)||tag.match(/\bdatetime=["']([^"']*)["']/i)||tag.match(/\bsrc=["']([^"']*)["']/i);
+    if(cont) return cont[1];
+    const close=h.indexOf(`</${m[1]}`,m.index+tag.length); return close<0?"":h.slice(m.index+tag.length,close);
+  });
+  const ing=vals("recipeIngredient|ingredients"); if(!ing.length) return null;
+  return {"@type":"Recipe",name:vals("name")[0]||"",recipeIngredient:ing,recipeInstructions:vals("recipeInstructions"),
+    recipeYield:vals("recipeYield")[0],totalTime:vals("totalTime")[0],prepTime:vals("prepTime")[0],cookTime:vals("cookTime")[0],
+    recipeCuisine:vals("recipeCuisine")[0],recipeCategory:vals("recipeCategory")[0],image:vals("image")[0]};
+}
+// "Asian-Inspired", "american, southern", "Italian Cuisine" → one cuisine, spelled like one you already use.
+function matchCuisine(raw){
+  let c=String(raw||"").split(/[,/;|&]| and /i)[0].replace(/[-\s]*(inspired|style|cuisine|food)\b/ig,"").replace(/\s+/g," ").trim();
+  if(!c) return "";
+  const known=(typeof recipes!=="undefined"?recipes:[]).map(r=>r.cuisine).filter(Boolean);
+  return known.find(k=>k.toLowerCase()===c.toLowerCase())||(c[0].toUpperCase()+c.slice(1)).slice(0,60);
+}
+// A photo address we're willing to show: https only (the app can't show http images), no odd characters.
+const cleanImage=u=>{try{const x=new URL(String(u||"").trim().replace(/^http:\/\//i,"https://"));return x.protocol==="https:"&&x.href.length<2000&&!/["'<>\s]/.test(x.href)?x.href:"";}catch{return "";}};
+function pageImage(html,d,url){
+  const pick=v=>{for(const x of [].concat(v||[])){const u=typeof x==="string"?x:x&&typeof x==="object"?(x.url||x.contentUrl||x["@id"]):"";if(typeof u==="string"&&u)return u;}return "";};
+  // The page's link-preview image comes first: sites size it for sharing (about 1200 px wide), while the
+  // recipe data's first photo is sometimes a thumbnail or a 7000-pixel original.
+  const m=String(html).match(/<meta[^>]+(?:property|name)=["'](?:og:image|twitter:image)(?::src)?["'][^>]*>/i);
+  let u=(m&&(m[0].match(/content=["']([^"']+)["']/i)||[])[1])||pick(d&&d.image);
+  if(!u) return "";
+  try{u=new URL(decodeEnt(u),url).href;}catch{return "";}
+  return cleanImage(u);
+}
+function recipeFromPage(html,url){
+  const d=findRecipeData(html); if(!d) return null;
+  const list=v=>v==null?[]:Array.isArray(v)?v:[v];
+  const text=v=>typeof v==="string"||typeof v==="number"?pageText(v):v&&typeof v==="object"?pageText(v.text||v.name||""):"";
+  const tidy=x=>x.replace(/\(\s*,\s*/g,"(").replace(/\(\(([^()]*)\)\)/g,"($1)").replace(/\s{2,}/g," ").trim();
+  const ingredients=list(d.recipeIngredient||d.ingredients).flatMap(x=>text(x).split("\n")).map(tidy).filter(Boolean);
+  const steps=[];
+  const addSteps=v=>{for(const x of list(v)){
+    if(x&&typeof x==="object"&&(x.itemListElement||[].concat(x["@type"]||[]).includes("HowToSection"))){
+      const nm=pageText(x.name||""); if(nm) steps.push(nm.replace(/:?$/,":")); addSteps(x.itemListElement); continue;}
+    text(x).split("\n").map(z=>z.trim()).filter(Boolean).forEach(z=>steps.push(z));
+  }};
+  addSteps(d.recipeInstructions);
+  if(!ingredients.length&&!steps.length) return null;
+  const mins=v=>{const m=String(v||"").match(/^P(?:(\d+)D)?(?:T(?:(\d+(?:\.\d+)?)H)?(?:(\d+(?:\.\d+)?)M)?(?:\d+(?:\.\d+)?S)?)?$/i);return m?(+(m[1]||0))*1440+(+(m[2]||0))*60+(+(m[3]||0)):0;};
+  const total=mins(d.totalTime)||mins(d.prepTime)+mins(d.cookTime);
+  const time=!total?"":total<60?`${Math.round(total)} min`:`${Math.floor(total/60)} hr${total%60?` ${Math.round(total%60)} min`:""}`;
+  const yields=list(d.recipeYield).map(text).filter(Boolean);
+  const yieldPick=yields.find(y=>/^\s*\d+\s*$|serv|people|person|portion/i.test(y))||yields[0]||"";
+  const servings=parseInt((yieldPick.match(/\d+/)||[])[0])||undefined;
+  const cat=list(d.recipeCategory).map(text).join(" ").toLowerCase();
+  const mealType=/breakfast|brunch/.test(cat)?"Breakfast":/dessert|cakes?\b|cookies?\b|brownies?\b|sweets?\b/.test(cat)?"Dessert"
+    :/dinner|main|entr[eé]e/.test(cat)?"Dinner":/lunch/.test(cat)?"Lunch":/\bside/.test(cat)?"Side":/snack|appeti[sz]er|starter/.test(cat)?"Snack":"";
+  const diets=list(d.suitableForDiet).map(x=>String(text(x)||x));
+  const tags=[[/VeganDiet/,"Vegan"],[/VegetarianDiet/,"Vegetarian"],[/GlutenFreeDiet/,"Gluten-free"]].filter(([re])=>diets.some(x=>re.test(x))).map(([,t])=>t);
+  return {title:text(d.name).slice(0,140),cuisine:matchCuisine(list(d.recipeCuisine).map(text).join(",")),time,servings,tags,
+    ...(mealType?{mealType}:{}),ingredients:ingredients.map(parseLine).filter(Boolean),steps:steps.join("\n"),source:url,image:pageImage(html,d,url)};
+}
+// Downloads the page in the Android app; resolves with form fields, or null if the page has no recipe data.
+async function importRecipe(url){
+  const res=await CAP.CapacitorHttp.get({url:url.replace(/^http:\/\//i,"https://"),responseType:"text",connectTimeout:10000,readTimeout:15000,
+    headers:{"User-Agent":navigator.userAgent,"Accept":"text/html,application/xhtml+xml","Accept-Language":navigator.language||"en"}});
+  if(!(res.status>=200&&res.status<300)||typeof res.data!=="string") throw new Error("HTTP "+res.status);
+  return recipeFromPage(res.data,url);
+}
+// A link shared into the app: show "Reading…", then the form filled in from the page (or just name and link).
+let importSeq=0;
+async function shareImport(sh){
+  let host=""; try{host=new URL(sh.source).hostname.replace(/^www\./,"");}catch{}
+  const seq=++importSeq;
+  openSheet(`<div class="top" id="importing" data-seq="${seq}"><h2>Reading the recipe…</h2><button class="btn ghost" data-close aria-label="Cancel">✕</button></div>
+    <p class="hint" style="margin:0">Getting the ingredients and steps from ${esc(host||"the page")}.</p>`);
+  let rec=null, failed=false; try{rec=await importRecipe(sh.source);}catch{failed=true;}
+  if($("#importing")?.dataset.seq!==String(seq)) return;   // cancelled, or another link was shared meanwhile
+  if(rec){ editRecipe(null,{...rec,title:rec.title||sh.title}); toast("Filled in from the page. Check it, then add it."); }
+  else { editRecipe(null,{...sh,title:sh.title||host}); toast(failed?"Couldn't open that page. Add the ingredients from it yourself.":"That page doesn't list its recipe in a way the app can read. Add the ingredients yourself."); }
+}
 function openShare(){
   if(!pendingShare||!canWrite) return;
   const sh=pendingShare; pendingShare=null; try{history.replaceState({...hstate(),view:"recipes"},"","#recipes");}catch{} showView("recipes");
   const norm=u=>u.replace(/[#?].*$/,"").replace(/\/$/,"").toLowerCase();
   const dup=sh.source&&recipes.find(r=>r.source&&norm(r.source)===norm(sh.source));
   if(dup){showRecipe(dup.id);toast("You already have this recipe.");return;}
+  if(CAN_IMPORT&&/^https?:\/\//.test(sh.source)) return shareImport(sh);
   editRecipe(null,sh);
   toast(sh.source?"Link saved. Add the ingredients from the recipe page.":"Fill in the rest of the recipe.");
 }
+
+/* ---------- photos for recipes saved before the app read them (Android app) ---------- */
+function updatePhotosBtn(){
+  const b=$("#photosBtn"); if(!b||photosRunning) return;
+  const n=CAN_IMPORT&&canWrite?needsPhoto().length:0;
+  b.hidden=!n; b.textContent=`Get photos (${n})`;
+  b.title="Adds the photo from each recipe's link, for recipes that don't have one yet";
+}
+$("#photosBtn").onclick=async()=>{
+  const b=$("#photosBtn"), todo=needsPhoto(); if(!todo.length||photosRunning) return;
+  photosRunning=true; b.disabled=true; let added=0;
+  for(const [i,r] of todo.entries()){
+    b.textContent=`Getting photos… ${i+1} of ${todo.length}`;
+    let image="";
+    try{const rec=await importRecipe(r.source); image=rec?.image||"";}catch{}
+    const cur=recipes.find(x=>x.id===r.id);   // it may have changed or been deleted meanwhile
+    if(image&&cur&&!cur.image){ await saveRecipe({...cur,image}); added++; }
+    else photoTried.add(r.id);
+  }
+  try{localStorage.setItem("rb-photo-tried",JSON.stringify([...photoTried]));}catch{}
+  photosRunning=false; b.disabled=false; updatePhotosBtn();
+  const missed=todo.length-added;
+  toast(added?`Added ${added} photo${added>1?"s":""}.${missed?` ${missed} recipe page${missed>1?"s":""} had none the app could read.`:""}`:"None of those recipe pages had a photo the app could read.");
+};
 
 /* ---------- boot ---------- */
 {const v0=location.hash==="#recipes"?"recipes":"list";
