@@ -211,6 +211,7 @@ main{padding-block:20px 60px}
 
 /* overlay */
 .overlay{position:fixed;inset:0;background:rgb(10 15 12 / .55);z-index:20;display:flex;align-items:flex-start;justify-content:center;overflow-y:auto;padding:max(24px,env(safe-area-inset-top,0px)) max(12px,env(safe-area-inset-right,0px)) 24px max(12px,env(safe-area-inset-left,0px))}
+.overlay::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);z-index:1;background:linear-gradient(rgb(10 15 12 / .55),rgb(10 15 12 / .55)),var(--surface)}   /* the status bar stays clear when a sheet scrolls */
 .sheet{background:var(--surface);border-radius:14px;width:100%;max-width:680px;padding:22px;display:flex;flex-direction:column;gap:14px;min-width:0}
 .sheet .top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
 .sheet h2{font-size:1.6rem}
@@ -298,6 +299,17 @@ main{padding-bottom:calc(60px + var(--tray-h,0px))}
 .madeRow .fav{font-size:1.4rem}
 .suggest{background:var(--mustard-soft);border-radius:8px;padding:8px 12px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;font-weight:700}
 .sortby{display:inline-flex;align-items:center;gap:6px;margin-left:auto}
+.make{background:var(--sunk);border-radius:12px;padding:14px 16px;margin:-8px 0 20px;display:flex;flex-direction:column;gap:10px}
+.make h3{margin:0;font-size:1rem}
+.make form{display:flex;gap:8px}
+.make input[type=text]{flex:1;min-width:0;padding:8px 12px;border:1px solid var(--line);border-radius:999px;background:var(--surface);font-size:1rem}
+.make .chiprow .chip{display:inline-flex;gap:4px;align-items:center}
+.make .have .chip{background:var(--ink);border-color:var(--ink);color:var(--bg)}
+.make .have .chip button{color:inherit;padding:0 2px}
+.make .opts{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.make .opts label{display:inline-flex;gap:6px;align-items:center}
+.card .need{font-size:.85rem;line-height:1.35}
+.card .need b{color:var(--accent)}
 .sortby select{padding:3px 8px;border:1px solid var(--line);border-radius:999px;background:var(--surface);font-size:.88rem}
 .common{margin-top:16px;border-top:1px solid var(--line);padding-top:10px}
 .common summary{cursor:pointer;font-weight:700;display:flex;gap:8px;align-items:baseline;list-style:none}
@@ -383,6 +395,7 @@ main{padding-bottom:calc(60px + var(--tray-h,0px))}
       <div class="chiprow" id="f-show"><span class="lbl">Show</span>
         <button class="chip" data-show="fav" aria-pressed="false">♥︎ Favorites</button>
         <button class="chip" data-show="never" aria-pressed="false">Never made</button>
+        <button class="chip" data-show="make" aria-pressed="false">🧺 What can we make?</button>
         <label class="sortby"><span class="hint">Sort</span>
           <select id="sortBy" aria-label="Sort recipes">
             <option value="az">A–Z</option><option value="fav">Favorites first</option><option value="stale">Not made in a while</option>
@@ -390,6 +403,7 @@ main{padding-bottom:calc(60px + var(--tray-h,0px))}
           </select></label>
       </div>
     </div>
+    <div class="make" id="makePanel" hidden></div>
     <div id="grid" class="grid"></div>
     <details class="trash" id="trash" hidden>
       <summary>Recently deleted <span id="trashCount"></span></summary>
@@ -503,7 +517,7 @@ let plan={meals:{},checked:{},extras:[]};
 const DEFAULT_STAPLES=["salt","black pepper","olive oil","peanut butter"];
 const staples=()=>plan.staples??DEFAULT_STAPLES;
 const isStaple=e=>{if(e.extra)return false;const n=nameKey(e.name);return staples().some(s=>{const k=nameKey(s);return k&&(n===k||n.endsWith(" "+k));});};
-const normPlan=d=>{const p={meals:{...(d?.meals||{})},checked:{...(d?.checked||{})},extras:[...(d?.extras||[])]};if(Array.isArray(d?.staples))p.staples=[...d.staples];
+const normPlan=d=>{const p={meals:{...(d?.meals||{})},checked:{...(d?.checked||{})},extras:[...(d?.extras||[])]};if(Array.isArray(d?.staples))p.staples=[...d.staples];if(Array.isArray(d?.have))p.have=[...d.have];
   if(d?.regulars&&typeof d.regulars==="object")p.regulars={...d.regulars};if(Array.isArray(d?.common))p.common=[...d.common];
   if(d?.hidden&&typeof d.hidden==="object"&&Object.keys(d.hidden).length)p.hidden={...d.hidden};
   if(Array.isArray(d?.migrated))p.migrated=[...d.migrated];return p;};
@@ -730,6 +744,11 @@ function filtered(){
     &&(!q||r.title.toLowerCase().includes(q)||(r.ingredients||[]).some(i=>(i.name||"").toLowerCase().includes(q)))
     &&(filters.show!=="fav"||r.favorite)&&(filters.show!=="never"||!lastMade(r))).sort(sorter());
 }
+// In "What can we make?": recipes using something you have, fewest missing first, then the most you have.
+function makeSorted(list,info){
+  if(!haveList().length) return list;
+  return list.filter(r=>info.get(r.id).have>0).sort((a,b)=>{const x=info.get(a.id),y=info.get(b.id);return x.need.length-y.need.length||y.have-x.have||a.title.localeCompare(b.title);});
+}
 function sorter(){
   const az=(a,b)=>a.title.localeCompare(b.title);
   if(sortBy==="fav") return (a,b)=>(!!b.favorite-!!a.favorite)||az(a,b);
@@ -742,12 +761,76 @@ function sorter(){
 // A recipe's photo. Shown straight from the recipe site (nothing is uploaded); if the site
 // removes it, the picture is simply left out.
 const photoHtml=(r,cls)=>{const u=cleanImage(r.image);return u?`<div class="${cls}"><img src="${esc(u)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.parentNode.remove()"></div>`:"";};
+/* ---------- what can we make: recipes sorted by how little they're missing ---------- */
+// An ingredient's main word: its last word ("thighs" → "chicken thighs" is "chicken" because thigh is a cut),
+// plus its other words. "chicken" you have covers "chicken thighs" but not "chicken broth"; "olive oil" doesn't cover "sesame oil".
+const MAKE_KEEP=new Set(["baking"]), MAKE_STOP=new Set(["granulated","caster","superfine","cooked","uncooked","dry"]);   // baking soda isn't soda; sugar is sugar
+const makeKey=name=>{const w=cookWords(String(name).replace(/-/g,"")).filter(x=>x.length>2&&(MAKE_KEEP.has(x)||!COOK_STOP.has(x))&&!MAKE_STOP.has(x)).map(cookStem);
+  if(!w.length) return null; const last=w[w.length-1]; return {main:w.length>1&&COOK_FORM.has(last)?w[0]:last, words:new Set(w)};};
+const covers=(h,i)=>h&&i&&h.main===i.main&&[...h.words].every(x=>i.words.has(x)||COOK_FORM.has(x));
+let makeSpices=(()=>{try{return localStorage.getItem("rb-make-spices")!=="0";}catch{return true;}})();
+const haveList=()=>plan.have||[];
+const BASICS=/\b(baking (soda|powder)|bicarb(onate)?( of soda)?|vanilla|corn ?starch|corn ?flour|cream of tartar)\b/i;
+const isBasic=i=>aisleOf(i.name,i.unit)==="Spices"||BASICS.test(i.name);
+// What a recipe still needs, leaving out optional things, water, staples and (if ticked) spices.
+function missingFor(r,haveKeys){
+  const need=[]; let total=0, opt=false;
+  for(const i of r.ingredients||[]){
+    if(i.heading){ opt=/\boptional\b/i.test(i.heading); continue; }
+    if(opt||/\boptional\b/i.test((i.note||"")+" "+i.name)||/^(cold |hot |warm |boiling )?water$/i.test(i.name.trim())) continue;
+    if(isStaple({name:i.name})||(makeSpices&&isBasic(i))) continue;
+    total++;
+    const alts=String(i.name).split(/\s+(?:or)\s+/i).map(makeKey).filter(Boolean);
+    if(!alts.some(a=>haveKeys.some(h=>covers(h,a)))) need.push(i);
+  }
+  return {need,total};
+}
+function makeInfo(){
+  const keys=haveList().map(makeKey).filter(Boolean), m=new Map();
+  for(const r of recipes){ const x=missingFor(r,keys); x.have=x.total-x.need.length; m.set(r.id,x); }
+  return m;
+}
+function renderMake(){
+  const p=$("#makePanel"); p.hidden=filters.show!=="make";
+  $("#sortBy").disabled=!p.hidden&&!!haveList().length;   // sorted by what's missing instead
+  if(p.hidden) return;
+  const have=haveList(), keys=have.map(makeKey).filter(Boolean);
+  // quick picks: the main ingredients your recipes use most, that you haven't listed
+  const count=new Map(), shown=new Map();
+  for(const r of recipes){ const seen=new Set();
+    for(const i of r.ingredients||[]){ if(i.heading||isStaple({name:i.name})||isBasic(i)||/water$/i.test(i.name)) continue;
+      const k=makeKey(String(i.name).split(/\s+or\s+|,/i)[0]); if(!k) continue;
+      const label=[...k.words].filter(x=>!COOK_FORM.has(x)).join(" ")||k.main;   // "bell pepper", "chicken" (not "chicken thigh")
+      if(seen.has(label)||keys.some(h=>covers(h,k))) continue; seen.add(label); count.set(label,(count.get(label)||0)+1);
+      if(!shown.has(label)) shown.set(label,cookWords(String(i.name).split(/\s+or\s+|,/i)[0].replace(/-/g,"")).filter(x=>x.length>2&&(MAKE_KEEP.has(x)||!COOK_STOP.has(x))&&!MAKE_STOP.has(x)&&!COOK_FORM.has(cookStem(x))).join(" ")||label); } }
+  const picks=[...count].filter(([,n])=>n>1).sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])).slice(0,24).map(([w])=>shown.get(w)||w);
+  const typing=$("#haveIn"), kept=typing?.value||"", focused=document.activeElement===typing;   // a sync from the other phone mustn't wipe what you're typing
+  p.innerHTML=`<h3>What do you have?</h3>
+    ${canWrite?`<form id="haveForm"><input type="text" id="haveIn" placeholder="chicken, rice, spinach…" aria-label="Add ingredients you have" autocomplete="off" enterkeyhint="done"><button class="btn" type="submit">Add</button></form>`:""}
+    ${have.length?`<div class="chiprow have">${have.map(h=>`<span class="chip">${esc(h)}${canWrite?`<button class="btn small ghost" data-unhave="${esc(h)}" aria-label="Remove ${esc(h)}">✕</button>`:""}</span>`).join("")}</div>`
+      :`<p class="hint" style="margin:0">Add what's in the fridge and cupboard, and recipes that need the least else come first.</p>`}
+    ${canWrite&&picks.length?`<div class="chiprow"><span class="lbl">Tap to add</span>${picks.map(w=>`<button class="chip" data-have="${esc(w)}">+ ${esc(w)}</button>`).join("")}</div>`:""}
+    <div class="opts"><label><input type="checkbox" id="makeSpices"${makeSpices?" checked":""}> We have spices and baking basics</label>
+      ${canWrite&&have.length?`<button class="btn small ghost" id="haveClear">Clear the list</button>`:""}
+      <span class="hint">Your staples (${esc(staples().join(", "))}) always count as had. Optional ingredients don't count.</span></div>`;
+  const f=$("#haveForm");
+  if(f){ const i=$("#haveIn"); i.value=kept; if(focused) i.focus();
+    f.onsubmit=ev=>{ev.preventDefault(); const v=$("#haveIn").value; $("#haveIn").value=""; addHave(v); $("#haveIn")?.focus();}; }
+  $("#makeSpices").onchange=e=>{makeSpices=e.target.checked; try{localStorage.setItem("rb-make-spices",makeSpices?"1":"0");}catch{} renderGrid();};
+}
+function addHave(text){
+  const cur=haveList(), lower=new Set(cur.map(x=>x.toLowerCase()));
+  const add=String(text).split(/[,\n]/).map(x=>x.trim().toLowerCase()).filter(x=>x&&x.length<=40&&!lower.has(x)&&(lower.add(x),true));
+  if(!add.length) return; plan.have=[...cur,...add].slice(-80); savePlan();
+}
 function renderGrid(){
-  updatePhotosBtn();
+  updatePhotosBtn(); renderMake();
   const g=$("#grid");
   if(!recipes.length){g.innerHTML=`<div class="empty" style="grid-column:1/-1"><h2>No recipes yet</h2><p>Add your first recipe with <b>+ Add recipe</b>, or bring in recipes you backed up with <b>Restore from backup</b> below.</p></div>`;return;}
-  const list=filtered();
-  if(!list.length){g.innerHTML=`<div class="empty" style="grid-column:1/-1"><h2>Nothing matches</h2><p>Try a different search or clear a filter.</p></div>`;return;}
+  const making=filters.show==="make", info=making?makeInfo():null;
+  const list=making?makeSorted(filtered(),info):filtered();
+  if(!list.length){g.innerHTML=making?`<div class="empty" style="grid-column:1/-1"><h2>No recipe uses those</h2><p>Add a few more things you have, or clear a filter.</p></div>`
+    :`<div class="empty" style="grid-column:1/-1"><h2>Nothing matches</h2><p>Try a different search or clear a filter.</p></div>`;return;}
   g.innerHTML=list.map(r=>{
     const picked=!!plan.meals[r.id];
         return `<article class="card${picked?" picked":""}" data-meal="${esc(r.mealType||"")}" data-card="${r.id}">
@@ -758,11 +841,13 @@ function renderGrid(){
         <h3><button data-open="${r.id}">${esc(r.title)}</button></h3>
         <div class="cardmeta"><button class="fav" data-fav="${r.id}" aria-pressed="${!!r.favorite}" aria-label="${r.favorite?"Remove from favorites":"Add to favorites"}"${canWrite?"":" disabled"}>${r.favorite?"♥︎":"♡"}</button>${r.rating?`<span class="cstars" aria-label="${r.rating} out of 5 stars">${starsText(r.rating)}</span>`:""}<span class="made">${lastMade(r)?"Made "+relDays(lastMade(r)):"Not made yet"}</span>${r.notes?`<span class="hint">✎ notes</span>`:""}</div>
         <div class="tags">${(r.tags||[]).map(tagHtml).join("")}</div>
-        <div class="foot"><span class="hint">${(r.ingredients||[]).filter(i=>!i.heading).length} ingredients · serves ${r.servings||"?"}</span>
+        <div class="foot">${making&&haveList().length?needHtml(info.get(r.id)):`<span class="hint">${(r.ingredients||[]).filter(i=>!i.heading).length} ingredients · serves ${r.servings||"?"}</span>`}
         <button class="btn small${picked?" primary":""}" data-pick="${r.id}" aria-pressed="${picked}">${picked?"✓ On the list":"+ Add to meals"}</button></div>
       </div>
     </article>`;}).join("");
 }
+const needHtml=x=>{const n=x.need.map(i=>i.name.replace(/\s*\(.*?\)/g,"").replace(/\*+/g,"")), show=n.slice(0,3);
+  return `<span class="hint need">${!n.length?`<b>✓ You have everything</b>`:`Have ${x.have} of ${x.total} · need ${esc(show.join(", "))}${n.length>3?` +${n.length-3} more`:""}`}</span>`;};
 const relDays=iso=>{const d=Math.floor((Date.now()-Date.parse(iso))/DAY);
   return d<=0?"today":d===1?"yesterday":d<14?`${d} days ago`:d<60?`${Math.round(d/7)} weeks ago`:d<365?`${Math.round(d/30)} months ago`:`${Math.round(d/365)} year${d>=730?"s":""} ago`;};
 function renderTrash(){
@@ -1005,12 +1090,12 @@ const COOK_STOP=new Set(("fresh dried ground large small medium chopped minced d
   "baking natural unbleached toasted smooth coarse freshly firm softened melted ripe heaping level").split(" "));
 // "Combine everything", "add the remaining ingredients": whatever earlier steps haven't used yet.
 const COOK_ALL=/\b(everything|all (?:of )?the (?:other |remaining )?ingredients|(?:the )?(?:remaining|rest of the) ingredients|all ingredients)\b/i;
-const cookStem=w=>w.replace(/ies$/,"y").replace(/(oes|ches|shes|sses|xes)$/,m=>m.slice(0,-2)).replace(/(?<!s)s$/,"");
+const cookStem=w=>w==="leaves"?"leaf":w.replace(/ies$/,"y").replace(/(oes|ches|shes|sses|xes)$/,m=>m.slice(0,-2)).replace(/(?<![su])s$/,"");
 const cookWords=t=>String(t).toLowerCase().replace(/[^a-z\s]/g," ").split(/\s+/).filter(Boolean);
 // Last words that name a form or cut, not the ingredient: "chicken breast", "garlic cloves", "lemon juice" are
 // matched by their first word too. Otherwise only the last word counts, so browning "the chicken" doesn't list
 // chicken broth, and "the tomatoes" doesn't list tomato paste.
-const COOK_FORM=new Set("breast thigh drumstick wing leg fillet filet loin tenderloin chop cutlet clove leaf stalk sprig floret head bulb wedge slice juice zest".split(" "));
+const COOK_FORM=new Set("yolk breast thigh drumstick wing leg fillet filet loin tenderloin chop cutlet clove leaf stalk sprig floret head bulb wedge slice juice zest".split(" "));
 function cookIngredients(r,text){
   const have=new Set(cookWords(text).map(cookStem)), out=[];
   for(const i of r.ingredients||[]){
@@ -1315,6 +1400,10 @@ document.addEventListener("click",async e=>{
   const t=e.target.closest("button,[data-open]");
   if(!t){ const c=e.target.closest("[data-card]"); if(c&&!e.target.closest("a,input,select,label")) showRecipe(c.dataset.card); return; }
   if(t.dataset.view) return setView(t.dataset.view);
+  if(t.dataset.have){ if(canWrite) addHave(t.dataset.have); return; }
+  if(t.dataset.unhave){ if(!canWrite) return; plan.have=haveList().filter(x=>x!==t.dataset.unhave); if(!plan.have.length) delete plan.have; savePlan(); return; }
+  if(t.id==="haveClear"){ if(!canWrite) return; const prev=haveList(); delete plan.have; savePlan();
+    toast("Cleared what you have",{action:"Undo",onAction:()=>{plan.have=prev;savePlan();}}); return; }
   if(t.dataset.show){filters.show=filters.show===t.dataset.show?null:t.dataset.show;document.querySelectorAll("[data-show]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.show===filters.show));return renderGrid();}
   if(t.dataset.fav){const r=recipes.find(x=>x.id===t.dataset.fav);if(r&&canWrite){const {favorite,...rest}=r, next=r.favorite?rest:{...rest,favorite:true};
     if(openRecipeId===r.id&&$("#madeRow")) $("#madeRow").innerHTML=madeRowHtml(next); await saveRecipe(next);}return;}
