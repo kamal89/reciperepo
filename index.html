@@ -516,8 +516,14 @@ function setAll(list){
 let plan={meals:{},checked:{},extras:[]};
 const DEFAULT_STAPLES=["salt","black pepper","olive oil","peanut butter"];
 const staples=()=>plan.staples??DEFAULT_STAPLES;
-const isStaple=e=>{if(e.extra)return false;const n=nameKey(e.name);return staples().some(s=>{const k=nameKey(s);return k&&(n===k||n.endsWith(" "+k));});};
-const normPlan=d=>{const p={meals:{...(d?.meals||{})},checked:{...(d?.checked||{})},extras:[...(d?.extras||[])]};if(Array.isArray(d?.staples))p.staples=[...d.staples];if(Array.isArray(d?.have))p.have=[...d.have];
+// An ingredient is a staple when, leaving out descriptions ("kosher", "unsalted", "freshly ground black"),
+// it is the staple itself: "pepper" covers black pepper but not bell or jalapeño peppers, "milk" not coconut milk.
+// "Salt and pepper" counts when every part is a staple.
+const isStaple=e=>{ if(e.extra) return false;
+  const keys=staples().map(stapleKey).filter(Boolean);
+  const parts=String(e.name).toLowerCase().split(/\s+(?:and|&)\s+|,|\s+or\s+/).map(stapleKey).filter(Boolean);
+  return parts.length>0&&parts.every(k=>keys.includes(k)); };
+const normPlan=d=>{const p={meals:{...(d?.meals||{})},checked:{...(d?.checked||{})},extras:[...(d?.extras||[])]};if(Array.isArray(d?.staples))p.staples=[...d.staples];if(Array.isArray(d?.have))p.have=[...d.have];if(d?.haveBasics===false)p.haveBasics=false;
   if(d?.regulars&&typeof d.regulars==="object")p.regulars={...d.regulars};if(Array.isArray(d?.common))p.common=[...d.common];
   if(d?.hidden&&typeof d.hidden==="object"&&Object.keys(d.hidden).length)p.hidden={...d.hidden};
   if(Array.isArray(d?.migrated))p.migrated=[...d.migrated];return p;};
@@ -744,10 +750,12 @@ function filtered(){
     &&(!q||r.title.toLowerCase().includes(q)||(r.ingredients||[]).some(i=>(i.name||"").toLowerCase().includes(q)))
     &&(filters.show!=="fav"||r.favorite)&&(filters.show!=="never"||!lastMade(r))).sort(sorter());
 }
-// In "What can we make?": recipes using something you have, fewest missing first, then the most you have.
+// In "What can we make?": recipes using something you have.
 function makeSorted(list,info){
   if(!haveList().length) return list;
-  return list.filter(r=>info.get(r.id).have>0).sort((a,b)=>{const x=info.get(a.id),y=info.get(b.id);return x.need.length-y.need.length||y.have-x.have||a.title.localeCompare(b.title);});
+  // most of the recipe on hand first (5 of 11 beats 2 of 5), then fewest to buy
+  return list.filter(r=>info.get(r.id).have>0).sort((a,b)=>{const x=info.get(a.id),y=info.get(b.id);
+    return (y.have/y.total)-(x.have/x.total)||x.need.length-y.need.length||a.title.localeCompare(b.title);});
 }
 function sorter(){
   const az=(a,b)=>a.title.localeCompare(b.title);
@@ -764,11 +772,28 @@ const photoHtml=(r,cls)=>{const u=cleanImage(r.image);return u?`<div class="${cl
 /* ---------- what can we make: recipes sorted by how little they're missing ---------- */
 // An ingredient's main word: its last word ("thighs" → "chicken thighs" is "chicken" because thigh is a cut),
 // plus its other words. "chicken" you have covers "chicken thighs" but not "chicken broth"; "olive oil" doesn't cover "sesame oil".
-const MAKE_KEEP=new Set(["baking"]), MAKE_STOP=new Set(["granulated","caster","superfine","cooked","uncooked","dry"]);   // baking soda isn't soda; sugar is sugar
-const makeKey=name=>{const w=cookWords(String(name).replace(/-/g,"")).filter(x=>x.length>2&&(MAKE_KEEP.has(x)||!COOK_STOP.has(x))&&!MAKE_STOP.has(x)).map(cookStem);
-  if(!w.length) return null; const last=w[w.length-1]; return {main:w.length>1&&COOK_FORM.has(last)?w[0]:last, words:new Set(w)};};
-const covers=(h,i)=>h&&i&&h.main===i.main&&[...h.words].every(x=>i.words.has(x)||COOK_FORM.has(x));
-let makeSpices=(()=>{try{return localStorage.getItem("rb-make-spices")!=="0";}catch{return true;}})();
+const MAKE_KEEP=new Set(["baking"]), MAKE_STOP=new Set(["all","extravirgin","granulated","caster","superfine","cooked","uncooked","dry"]);   // baking soda isn't soda; sugar is sugar
+const COLORS=new Set("green red white yellow black brown dark light golden purple orange".split(" "));
+// Words that only describe: COOK_STOP without the colours (green onions aren't onions), plus a few more.
+// Built on first use: COOK_STOP is defined further down, and reading it while the script loads would stop it.
+const DESC={has:x=>(DESC.set||=new Set([...COOK_STOP].filter(w=>!COLORS.has(w)).concat("all extravirgin creamy crunchy chunky cracked flaky iodized table unsweetened sweetened full skim nonfat lowfat grassfed european plain pure fine".split(" ")))).has(x)};
+const stapleKey=name=>{const w=cookWords(String(name).replace(/-/g,"")).filter(x=>!DESC.has(x)).map(cookStem);
+  const k=w.filter((x,j)=>!(x==="black"&&w[j+1]==="pepper")).join(" ");   // black pepper is pepper
+  return k||null;};
+const makeWords=name=>cookWords(String(name).replace(/-/g,"")).filter(x=>x.length>2&&(MAKE_KEEP.has(x)||COLORS.has(x)||!COOK_STOP.has(x))&&!MAKE_STOP.has(x)).map(cookStem);
+// Colour + ingredient pairs that are a different thing: green onions aren't onions, brown sugar isn't sugar.
+const DISTINCT=new Set(["green onion","brown sugar","red wine","white wine","red pepper","black pepper","white pepper","black bean","white bean","green bean","red lentil","black olive","green olive","white rice","brown rice"]);
+const makeKey=name=>{const w=makeWords(name); const core=w.filter(x=>!COLORS.has(x)); if(!core.length) return null;
+  const last=core[core.length-1], pairs=new Set(w.slice(1).map((x,j)=>w[j]+" "+x).filter(x=>DISTINCT.has(x)));
+  return {main:core.length>1&&COOK_FORM.has(last)?core[0]:last, words:new Set(w), pairs};};
+// What you have covers an ingredient when one is just a more specific way of saying the other: "onion" and
+// "red onion", "chicken" and "chicken thighs". "Chicken breast" doesn't cover "chicken thighs", "milk" not "coconut milk".
+const covers=(h,i)=>{ if(!h||!i||h.main!==i.main) return false;
+  if([...h.pairs].join()!==[...i.pairs].join()) return false;
+  const sub=(a,b)=>[...a].every(x=>b.has(x)), extra=(a,b)=>[...b].filter(x=>!a.has(x));
+  const more=sub(h.words,i.words)?extra(h.words,i.words):sub(i.words,h.words)?extra(i.words,h.words):null;
+  return !!more&&more.every(x=>COOK_FORM.has(x)||COLORS.has(x)||DESC.has(x)); };
+const haveBasics=()=>plan.haveBasics!==false;   // shared with the list, so both phones agree
 const haveList=()=>plan.have||[];
 const BASICS=/\b(baking (soda|powder)|bicarb(onate)?( of soda)?|vanilla|corn ?starch|corn ?flour|cream of tartar)\b/i;
 const isBasic=i=>aisleOf(i.name,i.unit)==="Spices"||BASICS.test(i.name);
@@ -778,7 +803,7 @@ function missingFor(r,haveKeys){
   for(const i of r.ingredients||[]){
     if(i.heading){ opt=/\boptional\b/i.test(i.heading); continue; }
     if(opt||/\boptional\b/i.test((i.note||"")+" "+i.name)||/^(cold |hot |warm |boiling )?water$/i.test(i.name.trim())) continue;
-    if(isStaple({name:i.name})||(makeSpices&&isBasic(i))) continue;
+    if(isStaple({name:i.name})||(haveBasics()&&isBasic(i))) continue;
     total++;
     const alts=String(i.name).split(/\s+(?:or)\s+/i).map(makeKey).filter(Boolean);
     if(!alts.some(a=>haveKeys.some(h=>covers(h,a)))) need.push(i);
@@ -797,26 +822,29 @@ function renderMake(){
   const have=haveList(), keys=have.map(makeKey).filter(Boolean);
   // quick picks: the main ingredients your recipes use most, that you haven't listed
   const count=new Map(), shown=new Map();
-  for(const r of recipes){ const seen=new Set();
-    for(const i of r.ingredients||[]){ if(i.heading||isStaple({name:i.name})||isBasic(i)||/water$/i.test(i.name)) continue;
+  for(const r of recipes){ const seen=new Set(); let opt=false;
+    for(const i of r.ingredients||[]){ if(i.heading){ opt=/\boptional\b/i.test(i.heading); continue; }
+      if(opt||/\boptional\b/i.test((i.note||"")+" "+i.name)||isStaple({name:i.name})||isBasic(i)||/water$/i.test(i.name)) continue;
       const k=makeKey(String(i.name).split(/\s+or\s+|,/i)[0]); if(!k) continue;
-      const label=[...k.words].filter(x=>!COOK_FORM.has(x)).join(" ")||k.main;   // "bell pepper", "chicken" (not "chicken thigh")
+      // "bell pepper", "chicken" (not "chicken thigh"), "onion" for red and yellow onions, but "green onion"
+      const kw=[...k.words], label=kw.filter((x,j)=>!COOK_FORM.has(x)&&(!COLORS.has(x)||DISTINCT.has(x+" "+kw[j+1]))).join(" ")||k.main;
       if(seen.has(label)||keys.some(h=>covers(h,k))) continue; seen.add(label); count.set(label,(count.get(label)||0)+1);
-      if(!shown.has(label)) shown.set(label,cookWords(String(i.name).split(/\s+or\s+|,/i)[0].replace(/-/g,"")).filter(x=>x.length>2&&(MAKE_KEEP.has(x)||!COOK_STOP.has(x))&&!MAKE_STOP.has(x)&&!COOK_FORM.has(cookStem(x))).join(" ")||label); } }
+      if(!shown.has(label)){ const ow=cookWords(String(i.name).split(/\s+or\s+|,/i)[0].replace(/-/g,"")).filter(x=>x.length>2&&(MAKE_KEEP.has(x)||COLORS.has(x)||!COOK_STOP.has(x))&&!MAKE_STOP.has(x)&&!COOK_FORM.has(cookStem(x)));
+        shown.set(label,ow.filter((x,j)=>!COLORS.has(x)||DISTINCT.has(x+" "+cookStem(ow[j+1]||""))).join(" ")||label); } } }
   const picks=[...count].filter(([,n])=>n>1).sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])).slice(0,24).map(([w])=>shown.get(w)||w);
   const typing=$("#haveIn"), kept=typing?.value||"", focused=document.activeElement===typing;   // a sync from the other phone mustn't wipe what you're typing
   p.innerHTML=`<h3>What do you have?</h3>
     ${canWrite?`<form id="haveForm"><input type="text" id="haveIn" placeholder="chicken, rice, spinach…" aria-label="Add ingredients you have" autocomplete="off" enterkeyhint="done"><button class="btn" type="submit">Add</button></form>`:""}
     ${have.length?`<div class="chiprow have">${have.map(h=>`<span class="chip">${esc(h)}${canWrite?`<button class="btn small ghost" data-unhave="${esc(h)}" aria-label="Remove ${esc(h)}">✕</button>`:""}</span>`).join("")}</div>`
       :`<p class="hint" style="margin:0">Add what's in the fridge and cupboard, and recipes that need the least else come first.</p>`}
-    ${canWrite&&picks.length?`<div class="chiprow"><span class="lbl">Tap to add</span>${picks.map(w=>`<button class="chip" data-have="${esc(w)}">+ ${esc(w)}</button>`).join("")}</div>`:""}
-    <div class="opts"><label><input type="checkbox" id="makeSpices"${makeSpices?" checked":""}> We have spices and baking basics</label>
+    ${canWrite&&picks.length?`<div class="chiprow"><span class="lbl">Tap to add</span>${picks.map(w=>`<button class="chip" data-addhave="${esc(w)}">+ ${esc(w)}</button>`).join("")}</div>`:""}
+    <div class="opts"><label><input type="checkbox" id="makeSpices"${haveBasics()?" checked":""}${canWrite?"":" disabled"}> We have spices and baking basics</label>
       ${canWrite&&have.length?`<button class="btn small ghost" id="haveClear">Clear the list</button>`:""}
       <span class="hint">Your staples (${esc(staples().join(", "))}) always count as had. Optional ingredients don't count.</span></div>`;
   const f=$("#haveForm");
   if(f){ const i=$("#haveIn"); i.value=kept; if(focused) i.focus();
     f.onsubmit=ev=>{ev.preventDefault(); const v=$("#haveIn").value; $("#haveIn").value=""; addHave(v); $("#haveIn")?.focus();}; }
-  $("#makeSpices").onchange=e=>{makeSpices=e.target.checked; try{localStorage.setItem("rb-make-spices",makeSpices?"1":"0");}catch{} renderGrid();};
+  $("#makeSpices").onchange=e=>{ if(!canWrite) return; if(e.target.checked) delete plan.haveBasics; else plan.haveBasics=false; savePlan(); };
 }
 function addHave(text){
   const cur=haveList(), lower=new Set(cur.map(x=>x.toLowerCase()));
@@ -1400,10 +1428,10 @@ document.addEventListener("click",async e=>{
   const t=e.target.closest("button,[data-open]");
   if(!t){ const c=e.target.closest("[data-card]"); if(c&&!e.target.closest("a,input,select,label")) showRecipe(c.dataset.card); return; }
   if(t.dataset.view) return setView(t.dataset.view);
-  if(t.dataset.have){ if(canWrite) addHave(t.dataset.have); return; }
+  if(t.dataset.addhave){ if(canWrite) addHave(t.dataset.addhave); return; }
   if(t.dataset.unhave){ if(!canWrite) return; plan.have=haveList().filter(x=>x!==t.dataset.unhave); if(!plan.have.length) delete plan.have; savePlan(); return; }
   if(t.id==="haveClear"){ if(!canWrite) return; const prev=haveList(); delete plan.have; savePlan();
-    toast("Cleared what you have",{action:"Undo",onAction:()=>{plan.have=prev;savePlan();}}); return; }
+    toast("Cleared what you have",{action:"Undo",onAction:()=>{plan.have=[...new Set([...prev,...haveList()])];savePlan();}}); return; }   // keeps anything added since
   if(t.dataset.show){filters.show=filters.show===t.dataset.show?null:t.dataset.show;document.querySelectorAll("[data-show]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.show===filters.show));return renderGrid();}
   if(t.dataset.fav){const r=recipes.find(x=>x.id===t.dataset.fav);if(r&&canWrite){const {favorite,...rest}=r, next=r.favorite?rest:{...rest,favorite:true};
     if(openRecipeId===r.id&&$("#madeRow")) $("#madeRow").innerHTML=madeRowHtml(next); await saveRecipe(next);}return;}
