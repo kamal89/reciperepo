@@ -226,6 +226,33 @@ main{padding-block:20px 60px}
 .steps li.sec{font-size:.75rem;font-weight:700;text-transform:uppercase;letter-spacing:.09em;color:var(--mc,var(--muted));padding-top:8px}
 .steps li.callout{background:var(--mustard-soft);border-radius:8px;padding:8px 12px;line-height:1.55}
 .steps li.callout b{margin-right:4px}
+.cookgo{align-self:stretch;font-size:1.05rem;padding:12px}
+.sheet:has(#cook){overflow:clip;max-width:760px;min-height:calc(100dvh - max(24px,env(safe-area-inset-top,0px)) - 24px - var(--tray-h,0px));padding:18px 20px}
+.cook{display:flex;flex-direction:column;gap:14px;flex:1;min-height:0}
+.cooktop{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.cookname{font-family:var(--f-display);font-weight:700;font-size:1.15rem;line-height:1.25}
+.cookbar{height:5px;border-radius:3px;background:var(--sunk);overflow:hidden}
+.cookbar span{display:block;height:100%;background:var(--accent);transition:width .2s}
+.cookbody{flex:1;display:flex;flex-direction:column;gap:16px;min-height:0}
+.cookbody h3{margin:0}
+.cooksec{font-size:.8rem;font-weight:700;text-transform:uppercase;letter-spacing:.09em;color:var(--mc,var(--muted))}
+.cookstep{font-size:1.45rem;line-height:1.5;margin:0;max-width:40ch}
+.cook .dur{display:inline-block;background:var(--accent);color:var(--accent-ink);border-radius:8px;padding:0 8px;cursor:pointer;font-weight:700;white-space:nowrap}
+.cook .dur::before{content:"⏱ "}
+.cook .temp{font-weight:700;white-space:nowrap}
+.cookneed{background:var(--sunk);border-radius:10px;padding:10px 14px}
+.cookneed ul{margin:4px 0 0;padding-left:20px;font-size:1.1rem;line-height:1.6}
+.cooktip{background:var(--mustard-soft);color:var(--ink);border-radius:10px;padding:10px 14px;line-height:1.5}
+.cookprep{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px;font-size:1.1rem}
+.cookprep li.sec{font-size:.78rem;font-weight:700;text-transform:uppercase;letter-spacing:.09em;color:var(--mc,var(--muted));padding-top:10px}
+.cookprep label{display:flex;gap:12px;align-items:flex-start;padding:8px 0;border-bottom:1px solid var(--line);cursor:pointer}
+.cookprep input{width:22px;height:22px;margin-top:3px;flex:none;accent-color:var(--accent)}
+.cookprep label:has(input:checked) span{text-decoration:line-through;opacity:.5}
+.cookdone{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;text-align:center}
+.cookbig{font-family:var(--f-display);font-size:2rem;font-weight:700}
+.cooknav{display:grid;grid-template-columns:1fr 2fr;gap:10px;position:sticky;bottom:0;padding-top:6px;background:var(--surface)}
+.cooknav .btn{padding:14px;font-size:1.05rem;justify-content:center}
+.cooknav::after{content:"";position:absolute;left:0;right:0;top:100%;height:calc(48px + var(--tray-h,0px) + env(safe-area-inset-bottom,0px));background:var(--surface)}   /* hides the list scrolling past under the buttons */
 .steps li.plain{line-height:1.6}
 .dur,.temp{font-family:var(--f-mono);font-size:.9em;background:var(--sunk);border-radius:4px;padding:0 4px;white-space:nowrap}
 .temp{background:var(--snack-bg);color:var(--snack)}
@@ -530,9 +557,13 @@ function parseLine(raw){
   const uk=um&&(UNITS[um[1]]!==undefined?um[1]:um[1].toLowerCase());   // "Tbsp", "Cups" etc.
   if(um && UNITS[uk]!==undefined && (qty!==null || ["pinch","bunch","handful"].includes(UNITS[uk]))){unit=UNITS[uk];rest=rest.slice(um[0].length);}
   rest=rest.replace(/^of\s+/i,"");
+  let adj=0;   // "plus 1 Tbsp.", in the unit family's base unit, for the grocery list
   for(let k=0;qty!==null&&k<3;k++){   // extra measurements before the name go in the note
-    const alt=rest.match(unit?/^((?:plus|\+)\s+[\d\s./½¼¾⅓⅔⅛]+\s*[A-Za-z]+\.?|\/\s*[\d.½¼¾⅓⅔⅛]+\s*[A-Za-z]+\.?|\([^()]*\))\s*(?=\S)/i:/^(\([^()]*\))\s*(?=\S)/);
+    const alt=rest.match(unit?/^((?:plus|minus|\+)\s+[\d\s./½¼¾⅓⅔⅛]+\s*[A-Za-z]+\.?|\/\s*[\d.½¼¾⅓⅔⅛]+\s*[A-Za-z]+\.?|\([^()]*\))\s*(?=\S)/i:/^(\([^()]*\))\s*(?=\S)/);
     if(!alt) break;
+    const pm=alt[1].match(/^(plus|minus|\+)\s+(.+?)\s*([A-Za-z]+)\.?$/i);
+    if(pm){ const q=parseQty(pm[2])[0], u=UNITS[pm[3]]??UNITS[pm[3].toLowerCase()];
+      if(q!=null&&FAM[u]&&FAM[unit]&&FAM[u][0]===FAM[unit][0]) adj+=(/minus/i.test(pm[1])?-1:1)*q*FAM[u][1]; }
     pres.push(alt[1].replace(/^\/\s*/,"").replace(/^\(|\)$/g,"")); rest=rest.slice(alt[0].length);
   }
   const pre=pres.join("; ");   // e.g. "up to 2/3; 200 g"
@@ -540,7 +571,7 @@ function parseLine(raw){
   let name=rest, note="";
   const ci=rest.search(/[,(]/); if(ci>0){name=rest.slice(0,ci).trim();note=rest.slice(ci).replace(/^[,\s]+/,"").trim();}
   if(pre) note=note?pre+"; "+note.replace(/^\((.*)\)$/,"$1"):pre;
-  return {qty,...(qtyMax!=null?{qtyMax}:{}),unit,name:name||rest,note,raw:line};
+  return {qty,...(qtyMax!=null?{qtyMax}:{}),...(adj?{adj}:{}),unit,name:name||rest,note,raw:line};
 }
 function fmtQty(q){
   if(q==null) return "";
@@ -588,7 +619,7 @@ function buildList(){
       if(!e){e={key:k,name:ing.name,unit:ing.unit,fam:fam?.[0],base:0,qty:null,noQty:false,from:new Set(),aisle:aisleOf(ing.name,ing.unit)};map.set(k,e);}
       const q=ing.qtyMax??ing.qty;   // for a range, buy enough for the larger amount
       if(q==null) e.noQty=true;
-      else if(fam){ e.base+=q*factor*fam[1]; if(ing.unit==="lb") e.lb=true; }
+      else if(fam){ e.base+=(q*fam[1]+(ing.adj||0))*factor; if(ing.unit==="lb") e.lb=true; }
       else e.qty=(e.qty||0)+q*factor;
       e.from.add(r.title);
       const isOpt=optSection||/\boptional\b/i.test(ing.note||"")||/\boptional\b/i.test(ing.name);
@@ -808,21 +839,27 @@ function inlineFmt(t){
     .replace(/\b(\d+(?:\s*(?:[-–]|to)\s*\d+)?\s*(?:minutes?|mins?|hours?|hrs?|seconds?|secs?))\b/gi,'<span class="dur">$1</span>')
     .replace(/\b(\d{3}\s*°\s*[FC]?|\d{3}\s*degrees(?:\s*[FC])?|\d{3}\s*[FC])(?![a-z])/gi,'<span class="temp">$1</span>');
 }
-function formatSteps(text){
+// Step lines → [{kind:"sec"|"tip"|"step", text, label}]: section headings, Tip:/Note: callouts and steps.
+function stepItems(text){
   const out=[];
   for(let line of String(text).split(/\n/)){
     line=line.trim().replace(/^(?:step\s*\d+[:.)]?|\d+[.)])\s*/i,"").replace(/^[-*•·]\s+/,"");
     if(!line||/^(ingredients?|instructions|directions|method|steps)\s*:?$/i.test(line)) continue;
     const hd=line.match(/^#+\s*(.+?)\s*:?$/)||(line.length<60&&!NOTE_LABEL.test(line)&&line.match(/^(.+?):$/));
-    if(hd){out.push(`<li class="sec">${inlineFmt(hd[1].replace(/[:\s]+$/,""))}</li>`);continue;}
+    if(hd){out.push({kind:"sec",text:hd[1].replace(/[:\s]+$/,"")});continue;}
     const nl=line.match(NOTE_LABEL);
-    if(nl){const label=line.slice(0,nl[0].length).replace(/\s*:\s*$/,"");out.push(`<li class="callout"><b>${esc(label)}:</b>${inlineFmt(line.slice(nl[0].length))}</li>`);continue;}
-    out.push(`<li class="step"><span>${inlineFmt(line)}</span></li>`);
+    if(nl){out.push({kind:"tip",label:line.slice(0,nl[0].length).replace(/\s*:\s*$/,""),text:line.slice(nl[0].length)});continue;}
+    out.push({kind:"step",text:line});
   }
-  return `<ol class="steps">${out.join("")}</ol>`;
+  return out;
+}
+function formatSteps(text){
+  return `<ol class="steps">${stepItems(text).map(x=>x.kind==="sec"?`<li class="sec">${inlineFmt(x.text)}</li>`
+    :x.kind==="tip"?`<li class="callout"><b>${esc(x.label)}:</b>${inlineFmt(x.text)}</li>`
+    :`<li class="step"><span>${inlineFmt(x.text)}</span></li>`).join("")}</ol>`;
 }
 document.addEventListener("click",e=>{
-  const d=e.target.closest(".steps .dur");
+  const d=e.target.closest(".steps .dur, .cook .dur");
   if(d){e.stopPropagation();const sec=parseDur(d.textContent);if(sec){const r=recipes.find(x=>x.id===openRecipeId);startTimer(sec,d.textContent.trim(),r?.title||"");}return;}
   const li=e.target.closest(".steps li.step");if(li)li.classList.toggle("done");});
 
@@ -841,7 +878,7 @@ function startTimer(sec,label,recipe){
   try{audio=audio||new (window.AudioContext||window.webkitAudioContext)();audio.resume?.();}catch{}
   try{if(!NATIVE&&"Notification" in window&&Notification.permission==="default"&&!window.claude)Notification.requestPermission().catch(()=>{});}catch{}
   const t={id:Date.now().toString(36)+Math.random().toString(36).slice(2,5),label,recipe,total:sec,endAt:Date.now()+sec*1000,paused:null,done:false};
-  timers.push(t); saveTimers(); renderTimers(); taSchedule(t); toast(`Timer started: ${label}`);
+  timers.push(t); saveTimers(); renderTimers(); taSchedule(t); if(!$("#cook")) toast(`Timer started: ${label}`);   // in cook mode the timer bar appearing says it; a message would cover Next
 }
 // Android app: each running timer is also a system alarm (TimerAlarms.java). When it ends, the app
 // rings it natively (TimerRingService.java): loud beeping at full alarm volume, until stopped, even
@@ -920,6 +957,7 @@ if(TA&&timers.length){ taAsked=true; taRefresh(); }   // reopened with timers st
 let sheetDepth=0, restoring=false; const sheetReopen=[];
 // reopen: how to draw this sheet again when Back returns to it. replace: swap the top sheet instead of stacking.
 function openSheet(html,meal,{reopen=null,replace=false}={}){
+  if(onSheetLeave){const f=onSheetLeave;onSheetLeave=null;f();}   // the sheet being replaced cleans up
   if(sheetDepth&&$("#importing")) replace=true;   // the form takes the place of "Reading the recipe…"
   const o=$("#overlay"); o.innerHTML=`<div class="sheet" role="dialog" aria-modal="true"${meal!=null?` data-meal="${esc(meal)}"`:""}>${html}</div>`; o.hidden=false;
   o.querySelector("input,button")?.focus({preventScroll:true});
@@ -928,7 +966,8 @@ function openSheet(html,meal,{reopen=null,replace=false}={}){
   sheetDepth++; sheetReopen[sheetDepth-1]=reopen;
   try{history.pushState({...hstate(),sheet:sheetDepth},"",location.hash||"#"+view);}catch{}
 }
-function hideOverlay(){$("#overlay").hidden=true;$("#overlay").innerHTML="";releaseWake();openRecipeId=null;}
+let onSheetLeave=null;
+function hideOverlay(){if(onSheetLeave){const f=onSheetLeave;onSheetLeave=null;f();}$("#overlay").hidden=true;$("#overlay").innerHTML="";releaseWake();openRecipeId=null;}
 function closeSheet(){ if(sheetDepth>0){ try{history.back();return;}catch{} } sheetDepth=0; hideOverlay(); }
 window.addEventListener("popstate",()=>{
   const st=hstate(), d=st.sheet||0;
@@ -956,6 +995,108 @@ CAP.App?.addListener("backButton",()=>{
   CAP.App.minimizeApp();
 });
 
+/* ---------- cook mode: one step at a time, big text ---------- */
+// Which ingredients a step mentions: match the ingredient's main word ("cumin" for "ground cumin",
+// "chicken" for "chicken breast or thigh fillets") against the step's words.
+const COOK_STOP=new Set(("fresh dried ground large small medium chopped minced diced sliced shredded grated crushed finely roughly thinly "+
+  "extra virgin unsalted salted plain allpurpose purpose kosher sea of and or the a an to taste for optional whole boneless skinless cooked raw "+
+  "warm cold hot room temperature packed light dark green red white yellow black brown baby frozen canned can jar tin cup cups tbsp tsp "+
+  "organic good quality lowsodium low sodium reduced fat free style homemade storebought store bought about plus more divided "+
+  "baking natural unbleached toasted smooth coarse freshly firm softened melted ripe heaping level").split(" "));
+// "Combine everything", "add the remaining ingredients": whatever earlier steps haven't used yet.
+const COOK_ALL=/\b(everything|all (?:of )?the (?:other |remaining )?ingredients|(?:the )?(?:remaining|rest of the) ingredients|all ingredients)\b/i;
+const cookStem=w=>w.replace(/ies$/,"y").replace(/(oes|ches|shes|sses|xes)$/,m=>m.slice(0,-2)).replace(/(?<!s)s$/,"");
+const cookWords=t=>String(t).toLowerCase().replace(/[^a-z\s]/g," ").split(/\s+/).filter(Boolean);
+// Last words that name a form or cut, not the ingredient: "chicken breast", "garlic cloves", "lemon juice" are
+// matched by their first word too. Otherwise only the last word counts, so browning "the chicken" doesn't list
+// chicken broth, and "the tomatoes" doesn't list tomato paste.
+const COOK_FORM=new Set("breast thigh drumstick wing leg fillet filet loin tenderloin chop cutlet clove leaf stalk sprig floret head bulb wedge slice juice zest".split(" "));
+function cookIngredients(r,text){
+  const have=new Set(cookWords(text).map(cookStem)), out=[];
+  for(const i of r.ingredients||[]){
+    if(i.heading) continue;
+    const alts=String(i.name).toLowerCase().split(/\s+(?:or|and|&)\s+|,/);
+    const hit=alts.some(a=>{const w=cookWords(a.replace(/-/g,"")).filter(x=>x.length>2&&!COOK_STOP.has(x)).map(cookStem);
+      const last=w[w.length-1];
+      return w.length&&(have.has(last)||(w.length>1&&COOK_FORM.has(last)&&have.has(w[0])));});
+    // "with oil and spices", "the seasoning": the spice-aisle ingredients (salt and pepper only when named)
+    if(hit||(/\b(spices?|seasonings?|spice mix)\b/i.test(text)&&aisleOf(i.name,i.unit)==="Spices"&&!/\b(salt|pepper)\b/i.test(i.name))) out.push(i);
+  }
+  return out;
+}
+let cookKeptWake=false; const cookAt={};   // recipe id → page, so reopening picks up where you were
+function openCook(id,n){
+  const r=recipes.find(x=>x.id===id); if(!r) return;
+  const base=r.servings||1, f=n/base, pages=[{kind:"prep"}]; let sec="", tips=[];
+  for(const x of stepItems(r.steps||"")){
+    if(x.kind==="sec") sec=x.text;
+    else if(x.kind==="tip"){ const last=pages[pages.length-1]; if(last.kind==="step") last.tips.push(x); else tips.push(x); }
+    else { pages.push({kind:"step",text:x.text,sec,tips,ings:cookIngredients(r,x.text)}); sec=""; tips=[]; }
+  }
+  const used=new Set();
+  for(const p of pages) if(p.kind==="step"){
+    if(COOK_ALL.test(p.text)){ const rest=(r.ingredients||[]).filter(i=>!i.heading&&!used.has(i)); p.ings=[...new Set([...p.ings,...rest])]; }
+    p.ings.forEach(i=>used.add(i));
+  }
+  pages.push({kind:"done"});
+  const nSteps=pages.length-2, have=new Set();
+  let at=cookAt[id]||0; if(at>=pages.length-1) at=0;   // finished last time: start over
+  if(!restoring) cookKeptWake=!!wake;   // reopened by Back: keep the earlier answer
+  openSheet(`<div class="cook" id="cook">
+    <div class="cooktop"><div><div class="cookname">${esc(r.title)}</div><div class="hint" id="cookPos"></div></div><button class="btn ghost" data-close aria-label="Close cook mode">✕</button></div>
+    <div class="cookbar"><span id="cookFill"></span></div>
+    <div class="cookbody" id="cookBody" aria-live="polite"></div>
+    <div class="cooknav"><button type="button" class="btn" id="cookPrev">‹ Previous</button><button type="button" class="btn primary" id="cookNext">Next ›</button></div>
+  </div>`, r.mealType||"", {reopen:()=>openCook(id,n)});
+  $("#overlay").scrollTop=0;   // opened from a scrolled recipe: start at the top
+  onSheetLeave=()=>{ if(!cookKeptWake) releaseWake(); };   // leaving cook mode lets the screen sleep again
+  const amt=i=>[ingAmount(i,f),i.name].filter(Boolean).join(" ");
+  const draw=()=>{
+    const p=pages[at]; if(p.kind==="done") delete cookAt[id]; else cookAt[id]=at;
+    $("#cookPos").textContent=p.kind==="prep"?`Get ready · ${nSteps} step${nSteps>1?"s":""}${n!==base?` · ${n} servings`:""}`:p.kind==="done"?"Done":`Step ${at} of ${nSteps}`;
+    $("#cookFill").style.width=`${Math.round(at/(pages.length-1)*100)}%`;
+    $("#cookPrev").disabled=at===0;
+    $("#cookNext").textContent=p.kind==="done"?"Close":at===pages.length-2?"Finish ›":p.kind==="prep"?"Start ›":"Next ›";
+    const b=$("#cookBody");
+    if(p.kind==="prep"){
+      const ings=r.ingredients||[];
+      b.innerHTML=`<h3>Get your ingredients out</h3>${ings.length?`<ul class="cookprep">${ings.map((i,k)=>i.heading?`<li class="sec">${esc(i.heading)}</li>`
+        :`<li><label><input type="checkbox" data-have="${k}"${have.has(k)?" checked":""}><span><b>${esc(ingAmount(i,f))}</b> ${esc(i.name)}${i.note?`<span class="hint">, ${esc(i.note.replace(/^\((.*)\)$/,"$1"))}</span>`:""}</span></label></li>`).join("")}</ul>`:`<p class="hint">This recipe has no ingredient list.</p>`}`;
+    } else if(p.kind==="done"){
+      const cur=recipes.find(x=>x.id===id)||r, today=(cur.made||[])[0]&&new Date(cur.made[0]).toDateString()===new Date().toDateString();
+      b.innerHTML=`<div class="cookdone"><div class="cookbig">🍽 Enjoy!</div>
+        ${canWrite&&!today?`<button type="button" class="btn" id="cookMade">✓ We made this today</button>`:today?`<p class="hint">Marked as made today.</p>`:""}</div>`;
+    } else {
+      b.innerHTML=`${p.sec?`<div class="cooksec">${esc(p.sec)}</div>`:""}<p class="cookstep">${inlineFmt(p.text)}</p>
+        ${p.ings.length?`<div class="cookneed"><div class="hint">In this step</div><ul>${p.ings.map(i=>`<li>${esc(amt(i))}${/divided|separated/i.test(i.note||"")?` <span class="hint">(${esc(i.note)})</span>`:""}</li>`).join("")}</ul></div>`:""}
+        ${p.tips.map(t=>`<div class="cooktip"><b>${esc(t.label)}:</b> ${inlineFmt(t.text)}</div>`).join("")}`;
+    }
+    b.scrollTop=0;
+  };
+  const go=d=>{const k=at+d; if(k<0) return; if(k>=pages.length){softClose();return;} at=k; draw();};
+  const c=$("#cook");
+  c.addEventListener("click",async e=>{
+    if(e.target.closest("#cookNext")) return go(1);
+    if(e.target.closest("#cookPrev")) return go(-1);
+    const h=e.target.closest("[data-have]"); if(h){ h.checked?have.add(+h.dataset.have):have.delete(+h.dataset.have); return; }
+    if(e.target.closest("#cookMade")){
+      const cur=recipes.find(x=>x.id===id); if(!cur) return;
+      const prev=cur.made||[], next={...cur,made:[new Date().toISOString(),...prev].slice(0,30)};
+      e.target.closest("#cookMade").outerHTML=`<p class="hint">Marked as made today.</p>`; await saveRecipe(next);
+      toast(`Marked “${cur.title}” as made today`,{action:"Undo",onAction:async()=>{const c=recipes.find(x=>x.id===id);if(!c)return;const {made,...rest}=c;
+        await saveRecipe(prev.length?{...rest,made:prev}:rest); if($("#cook")&&pages[at].kind==="done") draw();}});
+    }
+  });
+  let sx=null, sy=0;   // swipe left/right between steps
+  c.addEventListener("touchstart",e=>{const t=e.touches[0];sx=t.clientX;sy=t.clientY;},{passive:true});
+  c.addEventListener("touchend",e=>{ if(sx==null) return; const t=e.changedTouches[0], dx=t.clientX-sx, dy=t.clientY-sy; sx=null;
+    if(Math.abs(dx)>70&&Math.abs(dx)>Math.abs(dy)*1.5&&!e.target.closest("input,label")) go(dx<0?1:-1); },{passive:true});
+  draw();
+  if(!wake&&(KA||"wakeLock" in navigator)){ wantWake=true; requestWake(); }   // keep the screen on while cooking
+}
+document.addEventListener("keydown",e=>{ if(!$("#cook")||e.target.closest?.("input,textarea")) return;
+  if(e.key==="ArrowRight") $("#cookNext").click(); else if(e.key==="ArrowLeft"&&!$("#cookPrev").disabled) $("#cookPrev").click(); });
+
 /* ---------- recipe view: scaling, rating, notes ---------- */
 let openRecipeId=null;
 // Amount for one ingredient at a scale factor; tsp/tbsp/cup and oz/lb re-express nicely (e.g. 6 tsp -> 2 tbsp)
@@ -982,11 +1123,12 @@ function notesHtml(r){
   return `<div class="notes" id="notesBox">${r.notes?`<p>${esc(r.notes)}</p>`:`<p class="hint">No notes yet. Add what you'd change next time.</p>`}
     ${canWrite?`<button class="btn small" type="button" id="notesEdit">${r.notes?"Edit note":"+ Add a note"}</button>`:""}</div>`;
 }
+const servAt={};
 function showRecipe(id,opts={}){
   const r=recipes.find(x=>x.id===id); if(!r) return;
   openRecipeId=id;
   const picked=!!plan.meals[id], base=r.servings||1;
-  let n=(picked&&plan.meals[id].servings)||base;
+  let n=(restoring&&servAt[id])||(picked&&plan.meals[id].servings)||base;   // coming Back from cook mode keeps the servings you chose
   openSheet(`<div class="sheetband"><span>${esc(r.mealType||"Recipe")}${r.cuisine?" · "+esc(r.cuisine):""}</span>${r.time?`<span class="time">${esc(r.time)}</span>`:""}</div>
     ${photoHtml(r,"hero")}
     ${opts.suggest?`<div class="suggest"><span>🎲 How about this?</span><button type="button" class="btn small" id="pickAgain">Pick another</button></div>`:""}
@@ -998,6 +1140,7 @@ function showRecipe(id,opts={}){
       <div class="servrow"><span class="hint">Servings</span><div class="stepper"><button type="button" data-sv="-1" aria-label="Fewer servings">−</button><span id="svN">${n}</span><button type="button" data-sv="1" aria-label="More servings">+</button></div></div></div>
     <p class="hint scalehint" id="svHint" hidden></p>
     <ul class="ing" id="ingList">${ingListHtml(r,n/base)}</ul>
+    ${stepItems(r.steps||"").some(x=>x.kind==="step")?`<button type="button" class="btn primary cookgo" id="cookBtn">▶ Start cooking</button>`:""}
     ${r.steps?`<h3>Steps</h3>${formatSteps(r.steps)}<p class="hint" style="margin:0">Tap a step to mark it done. Tap a highlighted time to start a timer.</p>`:""}
     <h3>Our notes</h3>${notesHtml(r)}
     ${r.source?`<p class="hint">Source: ${/^https?:\/\//.test(r.source)?`<a href="${esc(r.source)}" target="_blank" rel="noopener">${esc(r.source)}</a>`:esc(r.source)}</p>`:""}
@@ -1008,7 +1151,7 @@ function showRecipe(id,opts={}){
     </div>`, r.mealType||"", {reopen:()=>showRecipe(id,{suggest:opts.suggest}), replace:!!opts.again});
   const sheet=$(".sheet");
   const updateScale=()=>{
-    $("#svN").textContent=n; $("#ingList").innerHTML=ingListHtml(recipes.find(x=>x.id===id)||r,n/base);
+    servAt[id]=n; $("#svN").textContent=n; $("#ingList").innerHTML=ingListHtml(recipes.find(x=>x.id===id)||r,n/base);
     const h=$("#svHint"), onList=plan.meals[id];
     h.hidden=n===base&&!(onList&&onList.servings!==n);
     h.innerHTML=(n!==base?`Amounts scaled from ${base} to ${n} servings. Amounts written in the steps aren't changed.`:"")
@@ -1019,6 +1162,7 @@ function showRecipe(id,opts={}){
     const sv=e.target.closest("[data-sv]");
     if(sv){n=Math.max(1,n+ +sv.dataset.sv);updateScale();return;}
     if(e.target.id==="pickAgain"){pickDinner();return;}
+    if(e.target.closest("#cookBtn")){openCook(id,n);return;}
     if(e.target.id==="madeBtn"){
       const cur=recipes.find(x=>x.id===id); if(!cur) return;
       const prev=cur.made||[], next={...cur,made:[new Date().toISOString(),...prev].slice(0,30)};
