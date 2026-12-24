@@ -308,6 +308,8 @@ main{padding-bottom:calc(60px + var(--tray-h,0px))}
 .make .have .chip button{color:inherit;padding:0 2px}
 .make .opts{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
 .make .opts label{display:inline-flex;gap:6px;align-items:center}
+.meal .skipped{display:block;font-size:.85rem;font-weight:400;color:var(--muted)}
+.meal .skipped .btn{padding:4px 0;text-decoration:underline}
 .card .need{font-size:.85rem;line-height:1.35}
 .card .need b{color:var(--accent)}
 .sortby select{padding:3px 8px;border:1px solid var(--line);border-radius:999px;background:var(--surface);font-size:.88rem}
@@ -603,7 +605,8 @@ function fmtQty(q){
   return (w? w+(best[1]?" ":""):"")+best[1] || "0";
 }
 const aisleOf=(n,unit)=>{if(unit==="can"||unit==="jar")return "Pantry";const s=n.toLowerCase(); for(const [a,re] of AISLES) if(re.test(s)) return a; return "Other";};
-const nameKey=name=>name.toLowerCase().replace(/[^a-z ]/g,"").replace(/\s+/g," ").trim().replace(/(es|s)$/,"");
+const plainName=name=>name.toLowerCase().replace(/[^a-z ]/g,"").replace(/\s+/g," ").trim();
+const nameKey=name=>plainName(name).replace(/[a-z]+$/,w=>cookStem(w).replace(/ie$/,"y"));   // "limes" and "lime", "bay leaves" and "bay leaf" are one item
 // Units that can be added together: [family, size in the family's base unit]
 const FAM={tsp:["vol",1],tbsp:["vol",3],cup:["vol",48],oz:["wt",1],lb:["wt",16],g:["met",1],kg:["met",1000],ml:["mvol",1],l:["mvol",1000]};
 const keyOf=(name,unit)=>nameKey(name)+"|"+(FAM[unit]?.[0]??unit);
@@ -624,25 +627,70 @@ function baseLabel(fam,b,opts={}){
   return "";
 }
 
+// Ticks and removals saved before plurals merged ("limes" was kept apart from "lime") move to the merged item.
+// Where two old items become one, it only counts as done if both were. Nothing is written until the next change.
+function mergePluralKeys(){
+  if(!recipes.length||(plan.migrated||[]).includes("plural-keys")) return;
+  const olds=new Map();
+  for(const id of Object.keys(plan.meals)) for(const i of recipes.find(x=>x.id===id)?.ingredients||[]) if(!i.heading){
+    const k=keyOf(i.name,i.unit), old=plainName(i.name).replace(/(es|s)$/,"")+k.slice(k.indexOf("|"));
+    olds.set(k,(olds.get(k)||new Set()).add(old)); }
+  for(const f of ["checked","hidden"]){ if(!plan[f]) continue; const was={...plan[f]};
+    for(const [k,set] of olds){ const done=[...set].every(o=>was[o]); set.forEach(o=>{ if(!olds.has(o)) delete plan[f][o]; }); if(done) plan[f][k]=true; else delete plan[f][k]; } }
+  if(plan.hidden&&!Object.keys(plan.hidden).length) delete plan.hidden;
+  plan.migrated=[...(plan.migrated||[]),"plural-keys"];
+}
+
 /* ---------- grocery aggregation ---------- */
+const isWater=i=>/^(cold |hot |warm |boiling )?water$/i.test(i.name.trim());   // not something to buy
+// A recipe's ingredients without headings and water; "Optional…" headings mark what follows as optional.
+function realIngs(r){
+  const out=[]; let sec=false;
+  for(const i of r?.ingredients||[]){
+    if(i.heading){ sec=/\boptional\b/i.test(i.heading); continue; }
+    if(!isWater(i)) out.push({i,k:keyOf(i.name,i.unit),opt:sec||/\boptional\b/i.test((i.note||"")+" "+i.name)});
+  }
+  return out;
+}
+// A picked meal's ingredients, with "out" on the ones left out because only what was missing got added.
+// meal.only holds what you had at the time, not a list of ingredients, so editing the recipe doesn't undo it.
+function mealIngs(id){
+  const m=plan.meals[id], all=realIngs(recipes.find(x=>x.id===id)); if(!m?.only) return all;
+  const keys=(m.only.have||[]).map(makeKey).filter(Boolean);
+  return all.map(x=>({...x,out:!isStaple({name:x.i.name})&&(x.opt||isHad(x.i,keys,m.only.basics))}));
+}
+// Something this meal needs may already be ticked off or removed for the other meals on the list. Those meals keep
+// it as dealt with (meal.got), and the item comes back with only this meal's amount. Returns a function that undoes it.
+function freshNeeds(id,keys){
+  const undo=[];
+  for(const k of new Set(keys)){
+    const c=plan.checked[k], h=plan.hidden?.[k]; if(!c&&!h) continue;
+    const by=Object.keys(plan.meals).filter(x=>x!==id&&!(plan.meals[x].got||[]).includes(k)&&mealIngs(x).some(y=>y.k===k&&!y.out));
+    by.forEach(x=>{plan.meals[x]={...plan.meals[x],got:[...(plan.meals[x].got||[]),k]};});
+    delete plan.checked[k]; if(h) delete plan.hidden[k];
+    undo.push({k,c,h,by});
+  }
+  if(plan.hidden&&!Object.keys(plan.hidden).length) delete plan.hidden;
+  return ()=>undo.forEach(({k,c,h,by})=>{
+    if(c) plan.checked[k]=true; if(h) plan.hidden={...(plan.hidden||{}),[k]:true};
+    by.forEach(x=>{ const m=plan.meals[x]; if(!m?.got) return; const got=m.got.filter(y=>y!==k); if(got.length) m.got=got; else delete m.got; }); });
+}
 function buildList(){
   const map=new Map();
   for(const [rid,m] of Object.entries(plan.meals)){
     const r=recipes.find(x=>x.id===rid); if(!r) continue;
     const factor=(m.servings||r.servings||1)/(r.servings||1);
-    let optSection=false;
-    for(const ing of r.ingredients||[]){
-      if(ing.heading){ optSection=/\boptional\b/i.test(ing.heading); continue; }   // headings aren't ingredients; "Optional…" marks what follows
-      if(/^(cold |hot |warm )?water$/i.test(ing.name.trim())) continue; // not something to buy
-      const k=keyOf(ing.name,ing.unit), fam=FAM[ing.unit];
+    for(const {i:ing,k,opt:isOpt,out} of mealIngs(rid)){
+      if(out||m.got?.includes(k)) continue;
+      const fam=FAM[ing.unit];
       let e=map.get(k);
       if(!e){e={key:k,name:ing.name,unit:ing.unit,fam:fam?.[0],base:0,qty:null,noQty:false,from:new Set(),aisle:aisleOf(ing.name,ing.unit)};map.set(k,e);}
+      if(ing.name.length>e.name.length) e.name=ing.name;   // "3 limes", not "3 lime"
       const q=ing.qtyMax??ing.qty;   // for a range, buy enough for the larger amount
       if(q==null) e.noQty=true;
       else if(fam){ e.base+=(q*fam[1]+(ing.adj||0))*factor; if(ing.unit==="lb") e.lb=true; }
       else e.qty=(e.qty||0)+q*factor;
       e.from.add(r.title);
-      const isOpt=optSection||/\boptional\b/i.test(ing.note||"")||/\boptional\b/i.test(ing.name);
       e.optional=(e.optional??true)&&isOpt;   // optional only if every recipe that needs it says so
     }
   }
@@ -798,22 +846,27 @@ const haveList=()=>plan.have||[];
 const BASICS=/\b(baking (soda|powder)|bicarb(onate)?( of soda)?|vanilla|corn ?starch|corn ?flour|cream of tartar)\b/i;
 const isBasic=i=>aisleOf(i.name,i.unit)==="Spices"||BASICS.test(i.name);
 // What a recipe still needs, leaving out optional things, water, staples and (if ticked) spices.
+const isHad=(i,haveKeys,basics)=>(basics&&isBasic(i))||String(i.name).split(/\s+(?:or)\s+/i).map(makeKey).some(a=>a&&haveKeys.some(h=>covers(h,a)));
 function missingFor(r,haveKeys){
-  const need=[]; let total=0, opt=false;
-  for(const i of r.ingredients||[]){
-    if(i.heading){ opt=/\boptional\b/i.test(i.heading); continue; }
-    if(opt||/\boptional\b/i.test((i.note||"")+" "+i.name)||/^(cold |hot |warm |boiling )?water$/i.test(i.name.trim())) continue;
-    if(isStaple({name:i.name})||(haveBasics()&&isBasic(i))) continue;
-    total++;
-    const alts=String(i.name).split(/\s+(?:or)\s+/i).map(makeKey).filter(Boolean);
-    if(!alts.some(a=>haveKeys.some(h=>covers(h,a)))) need.push(i);
+  const need=new Map(), all=new Set();   // by list item, so limes listed twice are one thing to buy
+  for(const {i,k,opt} of realIngs(r)){
+    if(opt||isStaple({name:i.name})||(haveBasics()&&isBasic(i))) continue;
+    all.add(k); if(!isHad(i,haveKeys,false)&&!need.has(k)) need.set(k,i);
   }
-  return {need,total};
+  return {need:[...need.values()],keys:[...need.keys()],total:all.size};
 }
 function makeInfo(){
   const keys=haveList().map(makeKey).filter(Boolean), m=new Map();
   for(const r of recipes){ const x=missingFor(r,keys); x.have=x.total-x.need.length; m.set(r.id,x); }
   return m;
+}
+// Puts a recipe on the list with only what "What can we make?" says is missing. Staples stay: the list
+// already keeps those apart under "Probably have already".
+function addMissing(id){
+  const r=recipes.find(x=>x.id===id); if(!r||plan.meals[id]) return;
+  const {keys}=missingFor(r,haveList().map(makeKey).filter(Boolean)), n=keys.length, putBack=freshNeeds(id,keys);
+  plan.meals[id]={servings:r.servings||1,only:{have:[...haveList()],basics:haveBasics()}}; savePlan();
+  toast(n?`Added ${n} missing item${n>1?"s":""} to the grocery list`:"Added to meals. Nothing to buy.",{action:"Undo",onAction:()=>{delete plan.meals[id]; putBack(); pruneHidden(); savePlan();}});
 }
 function renderMake(){
   const p=$("#makePanel"); p.hidden=filters.show!=="make";
@@ -870,10 +923,12 @@ function renderGrid(){
         <div class="cardmeta"><button class="fav" data-fav="${r.id}" aria-pressed="${!!r.favorite}" aria-label="${r.favorite?"Remove from favorites":"Add to favorites"}"${canWrite?"":" disabled"}>${r.favorite?"♥︎":"♡"}</button>${r.rating?`<span class="cstars" aria-label="${r.rating} out of 5 stars">${starsText(r.rating)}</span>`:""}<span class="made">${lastMade(r)?"Made "+relDays(lastMade(r)):"Not made yet"}</span>${r.notes?`<span class="hint">✎ notes</span>`:""}</div>
         <div class="tags">${(r.tags||[]).map(tagHtml).join("")}</div>
         <div class="foot">${making&&haveList().length?needHtml(info.get(r.id)):`<span class="hint">${(r.ingredients||[]).filter(i=>!i.heading).length} ingredients · serves ${r.servings||"?"}</span>`}
-        <button class="btn small${picked?" primary":""}" data-pick="${r.id}" aria-pressed="${picked}">${picked?"✓ On the list":"+ Add to meals"}</button></div>
+        ${making&&haveList().length&&!picked?`<button class="btn small" data-addmissing="${r.id}"${canWrite?"":" disabled"}>${missBtn(info.get(r.id).need.length)}</button>`
+          :`<button class="btn small${picked?" primary":""}" data-pick="${r.id}" aria-pressed="${picked}">${picked?"✓ On the list":"+ Add to meals"}</button>`}</div>
       </div>
     </article>`;}).join("");
 }
+const missBtn=n=>n?`+ Add ${n} missing`:"+ Add to meals";
 const needHtml=x=>{const n=x.need.map(i=>i.name.replace(/\s*\(.*?\)/g,"").replace(/\*+/g,"")), show=n.slice(0,3);
   return `<span class="hint need">${!n.length?`<b>✓ You have everything</b>`:`Have ${x.have} of ${x.total} · need ${esc(show.join(", "))}${n.length>3?` +${n.length-3} more`:""}`}</span>`;};
 const relDays=iso=>{const d=Math.floor((Date.now()-Date.parse(iso))/DAY);
@@ -885,10 +940,12 @@ function renderTrash(){
     return `<div class="row"><span class="nm">${esc(r.title)}</span><span class="hint">deleted ${relDays(r.deletedAt)} · ${left} day${left===1?"":"s"} left</span>
     ${canWrite?`<button class="btn small" data-restore="${r.id}">Restore</button><button class="btn small ghost danger" data-purge="${r.id}">Delete forever</button>`:""}</div>`;}).join("");
 }
+// How many of a meal's ingredients were left out of the list (see addMissing).
+const skipN=id=>new Set(mealIngs(id).filter(x=>x.out).map(x=>x.k)).size;
 function renderGrocery(){
   const ids=Object.keys(plan.meals).filter(id=>recipes.some(r=>r.id===id));
   $("#meals").innerHTML=ids.length? ids.map(id=>{const r=recipes.find(x=>x.id===id);const s=plan.meals[id].servings||r.servings||1;
-    return `<div class="meal" data-meal="${esc(r.mealType||"")}"><span class="dot"></span><div class="nm">${esc(r.title)}</div>
+    return `<div class="meal" data-meal="${esc(r.mealType||"")}"><span class="dot"></span><div class="nm">${esc(r.title)}${skipN(id)?`<span class="skipped">${skipN(id)} left out${canWrite?` <button type="button" class="btn small ghost" data-addrest="${id}">Add them</button>`:""}</span>`:""}</div>
       <div class="stepper" aria-label="Servings"><button data-srv="${id}" data-d="-1" aria-label="Fewer servings">−</button><span>${s} serv</span><button data-srv="${id}" data-d="1" aria-label="More servings">+</button></div>
       <button class="btn small ghost" data-pick="${id}" aria-label="Remove ${esc(r.title)}">✕</button></div>`;}).join("")
     : `<p class="hint" style="margin:0">No meals picked. In <b>Recipes</b>, tap <b>+ Add to meals</b> to add a recipe's ingredients to the list.</p>`;
@@ -901,7 +958,7 @@ function renderGrocery(){
   const have=all.flatMap(([,i])=>i).filter(e=>isStaple(e)&&!isDone(e));
   const done=all.flatMap(([,i])=>i).filter(isDone);
   total=all.flatMap(([,i])=>i).filter(e=>!isStaple(e)).length;
-  const nHidden=Object.keys(plan.hidden||{}).length;
+  const nHidden=new Set([...Object.keys(plan.hidden||{}),...ids.flatMap(id=>plan.meals[id].got||[])]).size;
   const html=groups.map(([a,items])=>`<div class="aisle"><h3>${esc(a)}</h3>${items.map(e=>{open++;return itemHtml(e);}).join("")}</div>`).join("")
     +(!groups.length&&done.length?`<p class="alldone">✓ Everything's checked off.${canWrite?` <button type="button" class="btn small primary" data-clearlist>Done shopping: clear list</button>`:""}</p>`:"")
     +(nHidden&&canWrite?`<p class="hint unhide">${nHidden} recipe item${nHidden>1?"s":""} removed from the list. <button type="button" class="btn small ghost" data-unhide>Put back</button></p>`:"");
@@ -919,7 +976,7 @@ function renderGrocery(){
   $("#clearList").hidden=!all.length||!canWrite; $("#uncheck").hidden=!done.length;
   $("#mealcount").textContent=open; $("#mealcount").hidden=!open;   // items still to buy
 }
-function render(){ renderFilters(); renderGrid(); renderTrash(); renderGrocery(); renderCommon(); renderRegulars(); renderSuggest();
+function render(){ mergePluralKeys(); renderFilters(); renderGrid(); renderTrash(); renderGrocery(); renderCommon(); renderRegulars(); renderSuggest();
   $("#addBtn").disabled=!canWrite; $("#importBtn").disabled=!canWrite; }
 
 /* Back button: the grocery tab and every open sheet (recipe, edit form, …) are entries in the phone's
@@ -1260,7 +1317,9 @@ function showRecipe(id,opts={}){
     <div class="actions">
       ${KA||"wakeLock" in navigator?`<button class="btn wake" id="wakeBtn" aria-pressed="${!!wake}" style="margin-right:auto">☀ Keep screen on</button>`:""}
       ${canWrite?`<button class="btn danger ghost" data-del="${id}">Delete</button><button class="btn" data-edit="${id}">Edit</button>`:""}
-      <button class="btn primary" data-pick="${id}" data-close>${picked?"Remove from meals":"+ Add to meals"}</button>
+      ${filters.show==="make"&&haveList().length&&!picked&&canWrite?`<button class="btn" data-pick="${id}" data-close>+ Add everything</button>
+      <button class="btn primary" data-addmissing="${id}" data-close>${missBtn(missingFor(r,haveList().map(makeKey).filter(Boolean)).need.length)}</button>`
+      :`<button class="btn primary" data-pick="${id}" data-close>${picked?"Remove from meals":"+ Add to meals"}</button>`}
     </div>`, r.mealType||"", {reopen:()=>showRecipe(id,{suggest:opts.suggest}), replace:!!opts.again});
   const sheet=$(".sheet");
   const updateScale=()=>{
@@ -1428,6 +1487,10 @@ document.addEventListener("click",async e=>{
   const t=e.target.closest("button,[data-open]");
   if(!t){ const c=e.target.closest("[data-card]"); if(c&&!e.target.closest("a,input,select,label")) showRecipe(c.dataset.card); return; }
   if(t.dataset.view) return setView(t.dataset.view);
+  if(t.dataset.addmissing){ if(canWrite) addMissing(t.dataset.addmissing); }
+  if(t.dataset.addrest){ const id=t.dataset.addrest, m=plan.meals[id]; if(!canWrite||!m) return;
+    const only=m.only, putBack=freshNeeds(id,mealIngs(id).filter(x=>x.out).map(x=>x.k)); delete m.only; savePlan();
+    toast("Added the rest of the ingredients",{action:"Undo",onAction:()=>{const c=plan.meals[id]; if(c) c.only=only; putBack(); savePlan();}}); return; }
   if(t.dataset.addhave){ if(canWrite) addHave(t.dataset.addhave); return; }
   if(t.dataset.unhave){ if(!canWrite) return; plan.have=haveList().filter(x=>x!==t.dataset.unhave); if(!plan.have.length) delete plan.have; savePlan(); return; }
   if(t.id==="haveClear"){ if(!canWrite) return; const prev=haveList(); delete plan.have; savePlan();
@@ -1438,7 +1501,7 @@ document.addEventListener("click",async e=>{
   if(t.dataset.f){const k=t.dataset.f;filters[k]=filters[k]===t.dataset.v?null:t.dataset.v;return render();}
   if(t.dataset.open) return showRecipe(t.dataset.open);
   if(t.dataset.pick){ if(!canWrite) return; const id=t.dataset.pick;
-    if(plan.meals[id]){ delete plan.meals[id]; pruneHidden(); } else {const r=recipes.find(x=>x.id===id);plan.meals[id]={servings:r?.servings||1};toast("Added to this week's meals");}
+    if(plan.meals[id]){ delete plan.meals[id]; pruneHidden(); } else {const r=recipes.find(x=>x.id===id);freshNeeds(id,realIngs(r).filter(x=>!isStaple({name:x.i.name})).map(x=>x.k));plan.meals[id]={servings:r?.servings||1};toast("Added to this week's meals");}
     savePlan(); }
   if(t.dataset.srv){ if(!canWrite) return; const m=plan.meals[t.dataset.srv]; m.servings=Math.max(1,(m.servings||1)+ +t.dataset.d); savePlan(); }
   if(t.id==="wakeBtn"){ if(wake){releaseWake();syncWakeBtn();} else {wantWake=true;await requestWake();if(wake)toast("Screen stays on while this recipe is open.");} return; }
@@ -1562,7 +1625,7 @@ $("#glist").addEventListener("click",e=>{
   const b=e.target.closest("button"); if(!b||!canWrite) return;
   if(b.dataset.iedit){e.preventDefault();editItem(b.dataset.iedit);return;}
   if(b.dataset.iremove){e.preventDefault();removeItem(b.dataset.iremove);return;}
-  if(b.hasAttribute("data-unhide")){delete plan.hidden;savePlan();}
+  if(b.hasAttribute("data-unhide")){delete plan.hidden;Object.values(plan.meals).forEach(m=>{delete m.got;});savePlan();}
   if(b.hasAttribute("data-clearchecked")){   // after shopping: take checked items off the list
     const before={extras:plan.extras,checked:plan.checked,hidden:plan.hidden};
     const keys=Object.keys(plan.checked||{});
