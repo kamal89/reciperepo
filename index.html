@@ -107,7 +107,18 @@ main{padding-block:20px 60px}
 
 .tools{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:14px}
 .search{flex:1 1 240px;min-width:0;padding:9px 12px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
-.filters{display:flex;flex-direction:column;gap:8px;margin-bottom:20px}
+.filters{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:20px}
+.fold summary,.make summary{cursor:pointer;font-weight:700;list-style:none}
+.fold summary::-webkit-details-marker,.make summary::-webkit-details-marker{display:none}
+.fold summary::before,.make summary::before{content:"▸";display:inline-block;margin-right:6px;color:var(--muted);transition:transform .15s}
+.fold[open] summary::before,.make[open] summary::before{transform:rotate(90deg)}
+.fold summary{display:inline-block;max-width:100%;padding:6px 12px;border:1px solid var(--line);border-radius:999px;background:var(--surface);font-size:.88rem}
+.fold.on summary{border-color:var(--accent)}
+.fold .cur:not(:empty)::before{content:": "}
+.fold .cur{color:var(--accent)}
+.fold[open]{flex:1 0 100%}
+.fold[open] .chiprow{margin-top:8px}
+.make .cur{margin-left:8px;color:var(--muted);font-weight:400;font-size:.9rem}
 .chiprow{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .chiprow .lbl{font-size:.72rem;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);width:64px;flex:none}
 .chip{border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:3px 11px;font-size:.88rem}
@@ -299,8 +310,8 @@ main{padding-bottom:calc(60px + var(--tray-h,0px))}
 .madeRow .fav{font-size:1.4rem}
 .suggest{background:var(--mustard-soft);border-radius:8px;padding:8px 12px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;font-weight:700}
 .sortby{display:inline-flex;align-items:center;gap:6px;margin-left:auto}
-.make{background:var(--sunk);border-radius:12px;padding:14px 16px;margin:-8px 0 20px;display:flex;flex-direction:column;gap:10px}
-.make h3{margin:0;font-size:1rem}
+.make{background:var(--sunk);border-radius:12px;padding:14px 16px;margin:-8px 0 20px}
+#makeBody{display:flex;flex-direction:column;gap:10px;margin-top:10px}
 .make form{display:flex;gap:8px}
 .make input[type=text]{flex:1;min-width:0;padding:8px 12px;border:1px solid var(--line);border-radius:999px;background:var(--surface);font-size:1rem}
 .make .chiprow .chip{display:inline-flex;gap:4px;align-items:center}
@@ -391,10 +402,10 @@ main{padding-bottom:calc(60px + var(--tray-h,0px))}
       <button class="btn primary" id="addBtn">+ Add recipe</button>
     </div>
     <div class="filters">
-      <div class="chiprow" id="f-meal"><span class="lbl">Meal</span></div>
-      <div class="chiprow" id="f-cuisine"><span class="lbl">Cuisine</span></div>
-      <div class="chiprow" id="f-tag"><span class="lbl">Tags</span></div>
-      <div class="chiprow" id="f-show"><span class="lbl">Show</span>
+      <details class="fold" id="s-meal"><summary>Meal<span class="cur"></span></summary><div class="chiprow" id="f-meal"></div></details>
+      <details class="fold" id="s-cuisine"><summary>Cuisine<span class="cur"></span></summary><div class="chiprow" id="f-cuisine"></div></details>
+      <details class="fold" id="s-tag"><summary>Tags<span class="cur"></span></summary><div class="chiprow" id="f-tag"></div></details>
+      <details class="fold" id="s-show"><summary>Show &amp; sort<span class="cur"></span></summary><div class="chiprow" id="f-show">
         <button class="chip" data-show="fav" aria-pressed="false">♥︎ Favorites</button>
         <button class="chip" data-show="never" aria-pressed="false">Never made</button>
         <button class="chip" data-show="make" aria-pressed="false">🧺 What can we make?</button>
@@ -403,9 +414,9 @@ main{padding-bottom:calc(60px + var(--tray-h,0px))}
             <option value="az">A–Z</option><option value="fav">Favorites first</option><option value="stale">Not made in a while</option>
             <option value="recent">Recently made</option><option value="rated">Top rated</option><option value="new">Newest added</option>
           </select></label>
-      </div>
+      </div></details>
     </div>
-    <div class="make" id="makePanel" hidden></div>
+    <details class="make" id="makePanel" hidden><summary>What do you have?<span class="cur" id="makeCount"></span></summary><div id="makeBody"></div></details>
     <div id="grid" class="grid"></div>
     <details class="trash" id="trash" hidden>
       <summary>Recently deleted <span id="trashCount"></span></summary>
@@ -431,7 +442,10 @@ main{padding-bottom:calc(60px + var(--tray-h,0px))}
         </form>
         <div class="suggestrow" id="suggestRow" hidden></div>
         <p class="hint addhint">Separate several items with commas.</p>
-        <div class="regulars" id="regulars" hidden></div>
+        <details class="common" id="regularsBox" hidden>
+          <summary>Regulars <span class="hint">things you add often</span></summary>
+          <div class="regulars" id="regulars"></div>
+        </details>
         <details class="common" id="common">
           <summary>Common items <span class="hint">tap to add or remove</span></summary>
           <div id="commonBody"></div>
@@ -787,10 +801,16 @@ function renderFilters(){
   const cuisines=[...new Set(recipes.map(r=>r.cuisine).filter(Boolean))].sort();
   const tags=[...new Set(recipes.flatMap(r=>r.tags||[]))].sort();
   const usedMeals=MEALS.filter(m=>recipes.some(r=>r.mealType===m));
-  $("#f-meal").innerHTML='<span class="lbl">Meal</span>'+usedMeals.map(m=>chip("meal",m,filters.meal)).join("");
-  $("#f-cuisine").innerHTML='<span class="lbl">Cuisine</span>'+cuisines.map(c=>chip("cuisine",c,filters.cuisine)).join("");
-  $("#f-tag").innerHTML='<span class="lbl">Tags</span>'+tags.map(t=>chip("tag",t,filters.tag)).join("");
-  $("#f-meal").hidden=!usedMeals.length; $("#f-cuisine").hidden=!cuisines.length; $("#f-tag").hidden=!tags.length;
+  $("#f-meal").innerHTML=usedMeals.map(m=>chip("meal",m,filters.meal)).join("");
+  $("#f-cuisine").innerHTML=cuisines.map(c=>chip("cuisine",c,filters.cuisine)).join("");
+  $("#f-tag").innerHTML=tags.map(t=>chip("tag",t,filters.tag)).join("");
+  $("#s-meal").hidden=!usedMeals.length; $("#s-cuisine").hidden=!cuisines.length; $("#s-tag").hidden=!tags.length;
+}
+// The filter sections start collapsed, so each one's title says what's picked inside it.
+function foldTitles(){
+  const picked=(id,...on)=>{ const t=on.filter(Boolean).join(", "), d=$(id); d.querySelector(".cur").textContent=t; d.classList.toggle("on",!!t); };
+  picked("#s-meal",filters.meal); picked("#s-cuisine",filters.cuisine); picked("#s-tag",filters.tag);
+  picked("#s-show",filters.show&&$(`[data-show="${filters.show}"]`).textContent,sortBy!=="az"&&!$("#sortBy").disabled&&$("#sortBy").selectedOptions[0]?.textContent);
 }
 function filtered(){
   const q=filters.q.toLowerCase();
@@ -886,8 +906,8 @@ function renderMake(){
         shown.set(label,ow.filter((x,j)=>!COLORS.has(x)||DISTINCT.has(x+" "+cookStem(ow[j+1]||""))).join(" ")||label); } } }
   const picks=[...count].filter(([,n])=>n>1).sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])).slice(0,24).map(([w])=>shown.get(w)||w);
   const typing=$("#haveIn"), kept=typing?.value||"", focused=document.activeElement===typing;   // a sync from the other phone mustn't wipe what you're typing
-  p.innerHTML=`<h3>What do you have?</h3>
-    ${canWrite?`<form id="haveForm"><input type="text" id="haveIn" placeholder="chicken, rice, spinach…" aria-label="Add ingredients you have" autocomplete="off" enterkeyhint="done"><button class="btn" type="submit">Add</button></form>`:""}
+  $("#makeCount").textContent=have.length?`${have.length} item${have.length>1?"s":""}`:"";
+  $("#makeBody").innerHTML=`${canWrite?`<form id="haveForm"><input type="text" id="haveIn" placeholder="chicken, rice, spinach…" aria-label="Add ingredients you have" autocomplete="off" enterkeyhint="done"><button class="btn" type="submit">Add</button></form>`:""}
     ${have.length?`<div class="chiprow have">${have.map(h=>`<span class="chip">${esc(h)}${canWrite?`<button class="btn small ghost" data-unhave="${esc(h)}" aria-label="Remove ${esc(h)}">✕</button>`:""}</span>`).join("")}</div>`
       :`<p class="hint" style="margin:0">Add what's in the fridge and cupboard, and recipes that need the least else come first.</p>`}
     ${canWrite&&picks.length?`<div class="chiprow"><span class="lbl">Tap to add</span>${picks.map(w=>`<button class="chip" data-addhave="${esc(w)}">+ ${esc(w)}</button>`).join("")}</div>`:""}
@@ -905,7 +925,7 @@ function addHave(text){
   if(!add.length) return; plan.have=[...cur,...add].slice(-80); savePlan();
 }
 function renderGrid(){
-  updatePhotosBtn(); renderMake();
+  updatePhotosBtn(); renderMake(); foldTitles();
   const g=$("#grid");
   if(!recipes.length){g.innerHTML=`<div class="empty" style="grid-column:1/-1"><h2>No recipes yet</h2><p>Add your first recipe with <b>+ Add recipe</b>, or bring in recipes you backed up with <b>Restore from backup</b> below.</p></div>`;return;}
   const making=filters.show==="make", info=making?makeInfo():null;
@@ -1495,7 +1515,9 @@ document.addEventListener("click",async e=>{
   if(t.dataset.unhave){ if(!canWrite) return; plan.have=haveList().filter(x=>x!==t.dataset.unhave); if(!plan.have.length) delete plan.have; savePlan(); return; }
   if(t.id==="haveClear"){ if(!canWrite) return; const prev=haveList(); delete plan.have; savePlan();
     toast("Cleared what you have",{action:"Undo",onAction:()=>{plan.have=[...new Set([...prev,...haveList()])];savePlan();}}); return; }   // keeps anything added since
-  if(t.dataset.show){filters.show=filters.show===t.dataset.show?null:t.dataset.show;document.querySelectorAll("[data-show]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.show===filters.show));return renderGrid();}
+  if(t.dataset.show){filters.show=filters.show===t.dataset.show?null:t.dataset.show;document.querySelectorAll("[data-show]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.show===filters.show));
+    if(filters.show==="make") $("#makePanel").open=true;   // just asked for, so it opens ready to type in
+    return renderGrid();}
   if(t.dataset.fav){const r=recipes.find(x=>x.id===t.dataset.fav);if(r&&canWrite){const {favorite,...rest}=r, next=r.favorite?rest:{...rest,favorite:true};
     if(openRecipeId===r.id&&$("#madeRow")) $("#madeRow").innerHTML=madeRowHtml(next); await saveRecipe(next);}return;}
   if(t.dataset.f){const k=t.dataset.f;filters[k]=filters[k]===t.dataset.v?null:t.dataset.v;return render();}
@@ -1572,8 +1594,6 @@ const DEFAULT_COMMON=["Bananas","Apples","Berries","Lemons","Limes","Avocados","
   "Frozen fruit","Frozen vegetables","Paper towels","Toilet paper","Dish soap","Trash bags"];
 const commonItems=()=>Array.isArray(plan.common)?plan.common:DEFAULT_COMMON;
 let commonEdit=false;
-try{ $("#common").open=localStorage.getItem("rb-common-open")!=="0"; }catch{ $("#common").open=true; }
-$("#common").addEventListener("toggle",()=>{try{localStorage.setItem("rb-common-open",$("#common").open?"1":"0");}catch{}});
 function renderCommon(){
   const box=$("#commonBody"); if(!box) return;
   $("#common").hidden=!canWrite; $("#extraForm").hidden=!canWrite; $(".addhint").hidden=!canWrite;
@@ -1643,8 +1663,8 @@ function renderRegulars(){
   const regs=Object.entries(plan.regulars||{}).sort((a,b)=>(b[1].n-a[1].n)||b[1].last.localeCompare(a[1].last));
   const common=new Set(commonItems().map(regKey));
   const show=regs.filter(([k])=>regEdit||(!onList.has(k)&&!common.has(k))).slice(0,regEdit?40:10);
-  box.hidden=!canWrite||!(regEdit?regs.length:show.length);
-  box.innerHTML=`<span class="lbl">Regulars</span>`+(show.length?show.map(([k,r])=>regEdit
+  $("#regularsBox").hidden=!canWrite||!(regEdit?regs.length:show.length);
+  box.innerHTML=(show.length?show.map(([k,r])=>regEdit
       ?`<span class="chip">${esc(r.text)}<button type="button" class="x" data-forget="${esc(k)}" aria-label="Forget ${esc(r.text)}">✕</button></span>`
       :`<button type="button" class="chip" data-reg="${esc(k)}">+ ${esc(r.text)}</button>`).join(""):`<span class="hint">All on the list.</span>`)
     +`<button type="button" class="btn small ghost" id="regEdit">${regEdit?"Done":"Edit"}</button>`;
